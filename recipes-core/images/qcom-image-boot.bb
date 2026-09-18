@@ -2,7 +2,7 @@ SUMMARY = "QCOM Kernel Boot image"
 DESCRIPTION = "Build QCOM kernel boot image"
 LICENSE = "BSD-3-Clause-Clear"
 
-COMPATIBLE_MACHINE = "sa8797-ride-sx"
+COMPATIBLE_MACHINE = "sa8797-ride-sx|gen5"
 
 # oot-dtbo source (safelinux-system-cfg/devicetree) absent — not in DEPENDS
 DEPENDS += "mkbootimg-native openssl-native  python3-native virtual/kernel early-ramdisk-init dtc-native"
