@@ -8,7 +8,7 @@ AGM_AUDIO_LOG_UTIL_BRIDGE ?= "1"
 
 DEPENDS += "tinyalsa-new tinycompress expat dbus \
     glib-2.0 spf gsl ats \
-    audioreach-conf alsa-lib\
+    audioreach-conf alsa-lib qlf-client \
 "
 DEPENDS:append = " ${@bb.utils.contains('AGM_AUDIO_LOG_UTIL_BRIDGE', '1', 'audio-log-util', '', d)}"
 
@@ -39,6 +39,7 @@ EXTRA_OECONF += "--with-syslog=yes --with-agm_log_debug_enable=no --with-dbus=ye
     --with-no_tinycompress=yes --with-use_default_acdb_path=yes --with-automotive=yes \
 "
 EXTRA_OECONF:append = " --with-audio-log-util-bridge=${@bb.utils.contains('AGM_AUDIO_LOG_UTIL_BRIDGE', '1', 'yes', 'no', d)}"
+EXTRA_OECONF += "--enable-qlf"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 
@@ -48,6 +49,7 @@ RDEPENDS:${PN} += "\
     ar-util \
     glink-service-lrm \
     gsl \
+    qlf-client \
 "
 RDEPENDS:${PN}:append = " ${@bb.utils.contains('AGM_AUDIO_LOG_UTIL_BRIDGE', '1', 'audio-log-util', '', d)}"
 
