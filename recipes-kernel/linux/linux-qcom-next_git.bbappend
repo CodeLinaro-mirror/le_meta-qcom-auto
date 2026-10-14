@@ -12,6 +12,7 @@ SRC_URI:append = " \
     file://configs/bsp-additions.cfg \
     file://disable-tee.cfg \
     file://disable-qseecom.cfg \
+    file://disable-qce.cfg \
     file://0001-qcom_scm_addon-Enable-qcom-scm-addons.patch \
     file://0002-qcom_scm-add-legacy-qtee-smcinvoke-helper.patch \
     file://0003-qcom-scm-allow-qseecom-on-nord.patch \
