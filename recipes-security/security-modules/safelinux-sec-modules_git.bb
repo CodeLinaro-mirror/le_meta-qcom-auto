@@ -12,6 +12,7 @@ SRC_URI:append = " file://0001-scm-user-intf-sec-find-scm-by-compatible.patch"
 SRC_URI:append = " file://0002-scm-user-intf-sec-handle-legacy-smcinvoke.patch"
 SRC_URI:append = " file://0003-scm-user-intf-sec-sync-dmabuf-for-smcinvoke.patch"
 SRC_URI:append = " file://0004-qtee-shmbridge-build-on-kernel-7.patch"
+SRC_URI:append = " file://0005-qcom_tzmem_register-fix-use-on-kernel-7.patch"
 
 SRCREV = "${AUTOREV}"
 
