@@ -64,11 +64,7 @@ def fix_scm(txt):
         r'(scm_data\.ret\s*=\s*qcom_scm_get_secure_state[^;]*;)',
         r'scm_data.ret = -ENOSYS; /* kernel 7.1: removed */',
         txt, flags=re.DOTALL)
-    # qcom_scm_she_op (multiline call)
-    txt = re.sub(
-        r'(scm_data\.ret\s*=\s*qcom_scm_she_op[^;]*;)',
-        r'scm_data.ret = -ENOSYS; /* kernel 7.1: removed */',
-        txt, flags=re.DOTALL)
+    # qcom_scm_she_op: kept — exported by linux-qcom-next 0002 patch
     return txt
 
 patch(f'{src}/drivers/scm_user_intf.c', fix_scm)
