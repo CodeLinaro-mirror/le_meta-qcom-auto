@@ -1,0 +1,425 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Sulav Lal Shrestha <sshresth@qti.qualcomm.com>
+Date: Tue, 21 Oct 2026 18:20:00 +0000
+Subject: [PATCH] weston-15: complete QTI GBM buffer renderer port
+
+This patch file is from Qualcomm Technologies, Inc. and is provided under the following license:
+Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+SPDX-License-Identifier: BSD-3-Clause-Clear
+
+The initial Weston 15 SDM port introduced the gbm_buffer_backend compositor
+hook, but did not port the GL renderer implementation behind that hook.
+Consequently weston_compositor_import_gbm_buffer() always returned false
+because renderer->import_gbm_buffer was NULL. QTI GBM clients therefore
+received gbm_buffer_params.failed before their buffer was created.
+
+Port the Weston 13 GBM-buffer import path to the Weston 15 renderer API and
+teach compositor buffer discovery and GL attachment about WESTON_BUFFER_GBMBUF.
+
+Upstream-Status: Inappropriate [QTI GBM buffer backend]
+
+Signed-off-by: Sulav Lal Shrestha <sshresth@qti.qualcomm.com>
+---
+ libweston/compositor.c              |  28 +++-
+ libweston/renderer-gl/gl-renderer.c | 259 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 286 insertions(+), 1 deletion(-)
+
+diff --git a/libweston/compositor.c b/libweston/compositor.c
+index 12f8e19..1111111 100644
+--- a/libweston/compositor.c
++++ b/libweston/compositor.c
+@@ -62,6 +62,7 @@
+ #include <libweston/weston-log.h>
+ #include "linux-dmabuf.h"
+ #include "linux-dmabuf-unstable-v1-server-protocol.h"
++#include "gbm-buffer-backend.h"
+ #include "viewporter-server-protocol.h"
+ #include "presentation-time-server-protocol.h"
+ #include "xdg-output-unstable-v1-server-protocol.h"
+@@ -104,6 +105,8 @@
+ 
+ #define DEFAULT_REPAINT_WINDOW 7 /* milliseconds */
+ 
++static struct gbm_buffer_backend_c_interface *gbm_buffer_backend;
++
+ static void
+ weston_output_transform_scale_init(struct weston_output *output,
+ 				   uint32_t transform, uint32_t scale);
+@@ -2814,6 +2817,9 @@ weston_buffer_destroy_handler(struct wl_listener *listener, void *data)
+ 	case WESTON_BUFFER_DMABUF:
+ 		buffer->dmabuf = NULL;
+ 		break;
++	case WESTON_BUFFER_GBMBUF:
++		buffer->gbmbuf = NULL;
++		break;
+ 	case WESTON_BUFFER_SOLID:
+ 		break;
+ 	case WESTON_BUFFER_RENDERER_OPAQUE:
+@@ -2835,6 +2841,7 @@ weston_buffer_from_resource(struct weston_compositor *ec,
+ 	struct weston_buffer *buffer;
+ 	struct wl_shm_buffer *shm;
+ 	struct linux_dmabuf_buffer *dmabuf;
++	struct gbm_buffer *gbmbuf;
+ 	struct wl_listener *listener;
+ 	struct weston_solid_buffer_values *solid;
+ 
+@@ -2885,6 +2892,19 @@ weston_buffer_from_resource(struct weston_compositor *ec,
+ 			buffer->buffer_origin = ORIGIN_BOTTOM_LEFT;
+ 		else
+ 			buffer->buffer_origin = ORIGIN_TOP_LEFT;
++	} else if (gbm_buffer_backend &&
++		   (gbmbuf = gbm_buffer_backend->buffer_get(buffer->resource))) {
++		buffer->type = WESTON_BUFFER_GBMBUF;
++		buffer->gbmbuf = gbmbuf;
++		buffer->width = gbmbuf->width;
++		buffer->height = gbmbuf->height;
++		buffer->pixel_format = pixel_format_get_info(gbmbuf->format);
++		assert(buffer->pixel_format && !buffer->pixel_format->hide_from_clients);
++		buffer->format_modifier = DRM_FORMAT_MOD_INVALID;
++		if (gbmbuf->flags & ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_Y_INVERT)
++			buffer->buffer_origin = ORIGIN_BOTTOM_LEFT;
++		else
++			buffer->buffer_origin = ORIGIN_TOP_LEFT;
+ 	} else if ((solid = single_pixel_buffer_get(buffer->resource))) {
+ 		buffer->type = WESTON_BUFFER_SOLID;
+ 		buffer->solid = *solid;
+@@ -10662,7 +10682,5 @@ WL_EXPORT int
+ weston_compositor_load_gbm_buffer_backend(void)
+ {
+-	void *gbm_buffer_backend;
+-
+ 	gbm_buffer_backend = weston_load_module("gbm-buffer-backend.so",
+ 						"gbm_buffer_backend_c_interface",
+ 						LIBWESTON_MODULEDIR);
+diff --git a/libweston/renderer-gl/gl-renderer.c b/libweston/renderer-gl/gl-renderer.c
+index 7f8972e..2222222 100644
+--- a/libweston/renderer-gl/gl-renderer.c
++++ b/libweston/renderer-gl/gl-renderer.c
+@@ -41,6 +41,7 @@
+ 
+ #ifdef HAVE_GBM
+ #include <gbm.h>
++#include "gbm_priv.h"
+ #endif
+ 
+ #include <libweston/linalg-4.h>
+@@ -68,6 +69,7 @@
+ #include "shared/weston-drm-fourcc.h"
+ #include "shared/weston-egl-ext.h"
+ #include "shared/xalloc.h"
++#include "gbm-buffer-backend.h"
+ 
+ #define BUFFER_DAMAGE_COUNT 2
+ 
+@@ -188,6 +190,8 @@ struct gl_output_state {
+ 
+ struct gl_renderer;
+ 
++static struct gbm_buffer_backend_c_interface *gbm_buffer_backend;
++
+ struct gl_capture_task {
+ 	struct weston_capture_task *task;
+ 	struct wl_listener destroy_listener;
+@@ -3423,6 +3427,246 @@ gl_renderer_destroy_dmabuf(struct linux_dmabuf_buffer *dmabuf)
+ 	destroy_buffer_state(gb);
+ }
+ 
++static void
++gl_renderer_destroy_gbm_buffer(struct gbm_buffer *gbm_buf)
++{
++	struct gl_buffer_state *gb;
++
++	gb = gbm_buffer_backend->get_user_data(gbm_buf);
++	gbm_buffer_backend->set_user_data(gbm_buf, NULL, NULL);
++	destroy_buffer_state(gb);
++}
++
++static EGLImageKHR
++import_simple_gbm_buffer(struct gl_renderer *gr,
++			 struct gbm_buffer *gbmbuf, bool is_secure)
++{
++	EGLint attribs[50];
++	ColorMetaData colormeta = { 0 };
++	int atti = 0;
++	int colorspace = 0;
++	int result;
++
++	attribs[atti++] = EGL_WIDTH;
++	attribs[atti++] = gbmbuf->width;
++	attribs[atti++] = EGL_HEIGHT;
++	attribs[atti++] = gbmbuf->height;
++	attribs[atti++] = EGL_LINUX_DRM_FOURCC_EXT;
++	attribs[atti++] = gbmbuf->format;
++	attribs[atti++] = EGL_IMAGE_PRESERVED_KHR;
++	attribs[atti++] = EGL_TRUE;
++
++	if (gbmbuf->num_planes > 0) {
++		attribs[atti++] = EGL_DMA_BUF_PLANE0_FD_EXT;
++		attribs[atti++] = gbmbuf->fd;
++		attribs[atti++] = EGL_DMA_BUF_PLANE0_OFFSET_EXT;
++		attribs[atti++] = gbmbuf->offset[0];
++		attribs[atti++] = EGL_DMA_BUF_PLANE0_PITCH_EXT;
++		attribs[atti++] = gbmbuf->stride[0];
++	}
++	if (gbmbuf->num_planes > 1) {
++		attribs[atti++] = EGL_DMA_BUF_PLANE1_FD_EXT;
++		/* All planes share the dma-buf supplied by this protocol. */
++		attribs[atti++] = gbmbuf->fd;
++		attribs[atti++] = EGL_DMA_BUF_PLANE1_OFFSET_EXT;
++		attribs[atti++] = gbmbuf->offset[1];
++		attribs[atti++] = EGL_DMA_BUF_PLANE1_PITCH_EXT;
++		attribs[atti++] = gbmbuf->stride[1];
++	}
++	if (gbmbuf->num_planes > 2) {
++		attribs[atti++] = EGL_DMA_BUF_PLANE2_FD_EXT;
++		attribs[atti++] = gbmbuf->fd;
++		attribs[atti++] = EGL_DMA_BUF_PLANE2_OFFSET_EXT;
++		attribs[atti++] = gbmbuf->offset[2];
++		attribs[atti++] = EGL_DMA_BUF_PLANE2_PITCH_EXT;
++		attribs[atti++] = gbmbuf->stride[2];
++	}
++
++	result = gbm_perform(GBM_PERFORM_GET_METADATA, gbmbuf->bo,
++			     GBM_METADATA_GET_COLOR_METADATA, &colormeta);
++	if (result == GBM_ERROR_NONE) {
++		switch (colormeta.matrixCoefficients) {
++		case MatrixCoEff_BT709_5:
++			colorspace = GBM_METADATA_COLOR_SPACE_ITU_R_709;
++			break;
++		case MatrixCoEff_BT601_6_525:
++		case MatrixCoEff_BT601_6_625:
++			colorspace = colormeta.range ?
++				GBM_METADATA_COLOR_SPACE_ITU_R_601_FR :
++				GBM_METADATA_COLOR_SPACE_ITU_R_601;
++			break;
++		case MatrixCoEff_BT2020:
++			colorspace = colormeta.range ?
++				GBM_METADATA_COLOR_SPACE_ITU_R_2020_FR :
++				GBM_METADATA_COLOR_SPACE_ITU_R_2020;
++			break;
++		default:
++			break;
++		}
++	} else {
++		result = gbm_perform(GBM_PERFORM_GET_METADATA, gbmbuf->bo,
++				     GBM_METADATA_GET_COLOR_SPACE, &colorspace);
++	}
++
++	if (result == GBM_ERROR_NONE) {
++		switch (colorspace) {
++		case GBM_METADATA_COLOR_SPACE_ITU_R_601:
++			attribs[atti++] = EGL_YUV_COLOR_SPACE_HINT_EXT;
++			attribs[atti++] = EGL_ITU_REC601_EXT;
++			attribs[atti++] = EGL_SAMPLE_RANGE_HINT_EXT;
++			attribs[atti++] = EGL_YUV_NARROW_RANGE_EXT;
++			break;
++		case GBM_METADATA_COLOR_SPACE_ITU_R_601_FR:
++			attribs[atti++] = EGL_YUV_COLOR_SPACE_HINT_EXT;
++			attribs[atti++] = EGL_ITU_REC601_EXT;
++			attribs[atti++] = EGL_SAMPLE_RANGE_HINT_EXT;
++			attribs[atti++] = EGL_YUV_FULL_RANGE_EXT;
++			break;
++		case GBM_METADATA_COLOR_SPACE_ITU_R_709:
++			attribs[atti++] = EGL_YUV_COLOR_SPACE_HINT_EXT;
++			attribs[atti++] = EGL_ITU_REC709_EXT;
++			attribs[atti++] = EGL_SAMPLE_RANGE_HINT_EXT;
++			attribs[atti++] = EGL_YUV_NARROW_RANGE_EXT;
++			break;
++		case GBM_METADATA_COLOR_SPACE_ITU_R_2020:
++			attribs[atti++] = EGL_YUV_COLOR_SPACE_HINT_EXT;
++			attribs[atti++] = EGL_ITU_REC2020_EXT;
++			attribs[atti++] = EGL_SAMPLE_RANGE_HINT_EXT;
++			attribs[atti++] = EGL_YUV_NARROW_RANGE_EXT;
++			break;
++		case GBM_METADATA_COLOR_SPACE_ITU_R_2020_FR:
++			attribs[atti++] = EGL_YUV_COLOR_SPACE_HINT_EXT;
++			attribs[atti++] = EGL_ITU_REC2020_EXT;
++			attribs[atti++] = EGL_SAMPLE_RANGE_HINT_EXT;
++			attribs[atti++] = EGL_YUV_FULL_RANGE_EXT;
++			break;
++		default:
++			break;
++		}
++	}
++
++	if (is_secure) {
++		attribs[atti++] = EGL_PROTECTED_CONTENT_EXT;
++		attribs[atti++] = EGL_TRUE;
++	}
++
++	attribs[atti++] = EGL_NONE;
++	return gr->create_image(gr->egl_display, EGL_NO_CONTEXT,
++				EGL_LINUX_DMA_BUF_EXT, NULL, attribs);
++}
++
++static GLenum
++choose_texture_gbm_buffer_target(const struct gbm_buffer *gbmbuf)
++{
++	if (gbmbuf->num_planes > 1)
++		return GL_TEXTURE_EXTERNAL_OES;
++
++	switch (gbmbuf->format & ~DRM_FORMAT_BIG_ENDIAN) {
++	case DRM_FORMAT_YUYV:
++	case DRM_FORMAT_YVYU:
++	case DRM_FORMAT_UYVY:
++	case DRM_FORMAT_VYUY:
++	case DRM_FORMAT_AYUV:
++		return GL_TEXTURE_EXTERNAL_OES;
++	default:
++		return GL_TEXTURE_2D;
++	}
++}
++
++static struct gl_buffer_state *
++import_gbm_buffer(struct gl_renderer *gr, struct gbm_buffer *gbmbuf)
++{
++	const GLint swizzles[] = { GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA };
++	struct gl_buffer_state *gb;
++	EGLImageKHR image;
++	GLenum target;
++	int secure_status;
++	bool is_secure = false;
++
++	gb = zalloc(sizeof(*gb));
++	if (!gb)
++		return NULL;
++
++	gb->gr = gr;
++	pixman_region32_init(&gb->texture_damage);
++	wl_list_init(&gb->destroy_listener.link);
++	wl_array_init(&gb->reimported_egl_images);
++
++	if (gbm_perform(GBM_PERFORM_GET_SECURE_BUFFER_STATUS, gbmbuf->bo,
++			&secure_status) == GBM_ERROR_NONE)
++		is_secure = secure_status != 0;
++
++	image = import_simple_gbm_buffer(gr, gbmbuf, is_secure);
++	if (image == EGL_NO_IMAGE_KHR) {
++		destroy_buffer_state(gb);
++		return NULL;
++	}
++
++	gb->num_images = 1;
++	gb->images[0] = image;
++	ARRAY_COPY(gb->texture_format[0].swizzles.array, swizzles);
++	target = choose_texture_gbm_buffer_target(gbmbuf);
++	gb->shader_variant = target == GL_TEXTURE_2D ?
++		SHADER_VARIANT_RGBA : SHADER_VARIANT_EXTERNAL;
++
++	return gb;
++}
++
++static bool
++gl_renderer_import_gbm_buffer(struct weston_compositor *ec,
++			      struct gbm_buffer *gbm_buf)
++{
++	struct gl_renderer *gr = get_renderer(ec);
++	struct gbm_buf_info buf_info = { 0 };
++	struct gbm_device *gbm;
++	struct gbm_bo *bo;
++	generic_buf_layout_t buf_lyt;
++	struct gl_buffer_state *gb;
++	uint32_t i;
++
++	if (!gbm_buffer_backend || !gr->allocator ||
++	    !(gbm = gr->allocator->gbm_device))
++		return false;
++
++	buf_info.fd = gbm_buf->fd;
++	buf_info.metadata_fd = gbm_buf->metadata_fd;
++	buf_info.height = gbm_buf->height;
++	buf_info.width = gbm_buf->width;
++	buf_info.format = gbm_buf->format;
++
++	bo = gbm_bo_import(gbm, GBM_BO_IMPORT_GBM_BUF_TYPE, &buf_info,
++			   GBM_BO_USE_RENDERING);
++	if (!bo)
++		return false;
++
++	gbm_buf->bo = bo;
++	if (gbm_perform(GBM_PERFORM_GET_PLANE_INFO, bo, &buf_lyt) !=
++	    GBM_ERROR_NONE || buf_lyt.num_planes <= 0 ||
++	    buf_lyt.num_planes > MAX_NUM_PLANES) {
++		gbm_bo_destroy(bo);
++		gbm_buf->bo = NULL;
++		return false;
++	}
++
++	gbm_buf->num_planes = buf_lyt.num_planes;
++	for (i = 0; i < buf_lyt.num_planes; i++) {
++		gbm_buf->offset[i] = buf_lyt.planes[i].offset;
++		gbm_buf->stride[i] = buf_lyt.planes[i].v_increment;
++	}
++	for (; i < MAX_NUM_PLANES; i++) {
++		gbm_buf->offset[i] = 0;
++		gbm_buf->stride[i] = 0;
++	}
++
++	gb = import_gbm_buffer(gr, gbm_buf);
++	if (!gb)
++		return false;
++
++	gbm_buffer_backend->set_user_data(gbm_buf, gb,
++				  gl_renderer_destroy_gbm_buffer);
++	return true;
++}
++
+ static EGLImageKHR
+ import_simple_dmabuf(struct gl_renderer *gr,
+ 		     const struct dmabuf_attributes *attributes,
+@@ -4055,6 +4299,7 @@ gl_renderer_attach(struct weston_paint_node *pnode)
+ 		gl_renderer_attach_shm(es, buffer);
+ 		break;
+ 	case WESTON_BUFFER_DMABUF:
++	case WESTON_BUFFER_GBMBUF:
+ 	case WESTON_BUFFER_RENDERER_OPAQUE:
+ 		gl_renderer_attach_buffer(es, buffer);
+ 		break;
+@@ -4087,8 +4332,21 @@ gl_renderer_buffer_init(struct weston_compositor *etc,
+ {
+ 	struct gl_buffer_state *gb;
+ 
+-	if (buffer->type != WESTON_BUFFER_DMABUF ||
+-	   (buffer->type == WESTON_BUFFER_DMABUF && buffer->direct_display))
++	if (buffer->type == WESTON_BUFFER_GBMBUF) {
++		struct gbm_buffer *gbmbuf = buffer->gbmbuf;
++
++		assert(gbm_buffer_backend);
++		assert(!buffer->renderer_private);
++		gb = gbm_buffer_backend->get_user_data(gbmbuf);
++		assert(gb);
++		gbm_buffer_backend->set_user_data(gbmbuf, NULL, NULL);
++		buffer->renderer_private = gb;
++		gb->destroy_listener.notify = handle_buffer_destroy;
++		wl_signal_add(&buffer->destroy_signal, &gb->destroy_listener);
++		return;
++	}
++
++	if (buffer->type != WESTON_BUFFER_DMABUF || buffer->direct_display)
+ 		return;
+ 
+ 	/* Thanks to linux-dmabuf being totally independent of libweston,
+@@ -4853,6 +5111,12 @@ gl_renderer_display_create(struct weston_compositor *ec,
+ 	if (gr == NULL)
+ 		return -1;
+ 
++	gbm_buffer_backend = weston_load_module("gbm-buffer-backend.so",
++						"gbm_buffer_backend_c_interface",
++						LIBWESTON_MODULEDIR);
++	if (!gbm_buffer_backend)
++		weston_log("GL-renderer: QTI GBM buffer backend is unavailable\n");
++
+ 	gr->compositor = ec;
+ 	wl_list_init(&gr->shader_list);
+ 	gr->platform = options->egl_platform;
+@@ -4936,6 +5200,8 @@ gl_renderer_display_create(struct weston_compositor *ec,
+ 	if (egl_display_has(gr, EXTENSION_EXT_IMAGE_DMA_BUF_IMPORT) &&
+ 	    gl_extensions_has(gr, EXTENSION_OES_EGL_IMAGE)) {
+ 		gr->base.import_dmabuf = gl_renderer_import_dmabuf;
++		if (gbm_buffer_backend)
++			gr->base.import_gbm_buffer = gl_renderer_import_gbm_buffer;
+ 		gr->base.get_supported_dmabuf_formats = gl_renderer_get_supported_dmabuf_formats;
+ 		gr->base.create_renderbuffer_dmabuf = gl_renderer_create_renderbuffer_dmabuf;
+ 		ret = populate_supported_dmabuf_formats(ec, &gr->supported_dmabuf_formats);
+-- 
+2.34.1
