@@ -38,6 +38,9 @@ local_conf_header:
     IMAGE_INSTALL:append = " gpsd gpsd-conf gpsd-udev gpsd-machine-conf gps-utils"
 
   shikra-evk-auto-masking: |
+    BBMASK:append = " /meta-qcom-auto/recipes-audio/agl-audio-plugin/"
+    BBMASK:append = " /meta-qcom-auto/recipes-audio/msm-virtio-snd/"
+    BBMASK:append = " /meta-qcom-auto/recipes-graphics/graphics-hgsl/"
     BBMASK:remove = " /meta-qcom-auto/recipes-extra/recipes-core/"
     BBMASK:remove = " /meta-qcom-auto/recipes-aosp/atrace/"
     BBMASK:remove = " /meta-qcom-auto/recipes-aosp/libprocinfo/"
@@ -66,13 +69,11 @@ local_conf_header:
     BBMASK:append = " /meta-qcom-auto/recipes-kernel/linux-msm/linux-msm_6.12.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-kernel/linux-msm/linux-msm-headers_6.12.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-products/images/qti-image-boot.bb"
-    BBMASK:append = " /meta-qcom-auto/recipes-qcvirtio/virglrenderer/virglrenderer_1.1.0.bb"
+    BBMASK:append = " /meta-qcom-auto/recipes-qcvirtio/"
     BBMASK:append = " /meta-qcom-auto/recipes-graphics/display-hal/display-hal-headers_git.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-graphics/display-hal/display-hal-linux_git.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-graphics/wayland/weston-sdm-extension_1.0.0.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-graphics/wayland/weston-sdm-extension-headers_git.bb"
-    BBMASK:append = " /meta-qcom-auto/recipes-qcvirtio/qcvirtio-rtc-host-driver-linux/"
-    BBMASK:append = " /meta-qcom-auto/recipes-qcvirtio/qcvirtio-uclk-driver-linux/"
     BBMASK:append = " /meta-qcom-auto/recipes-audio/acdb/acdb_git.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-audio/agm/agm_git.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-audio/ar2-audio-service/ar2-audio-service_git.bb"
@@ -103,7 +104,26 @@ local_conf_header:
     BBMASK:append = " /meta-qcom-auto/recipes-audio/spf/spf_git.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-audio/system-media/system-media_git.bb"
     BBMASK:append = " /meta-qcom-auto/recipes-camera/"
+    BBMASK:append = " /meta-qcom-auto/recipes-kernel/dtc/"
+    BBMASK:append = " /meta-qcom-auto/recipes-kernel/linux-msm/qcom-dtc-native.bb"
+    BBMASK:append = " /meta-qcom-auto/recipes-kernel/linux/linux-qcom-custom_6.6.bb"
+    BBMASK:append = " /meta-qcom-auto/recipes-kernel/linux/soc-repo.bb"
+    BBMASK:append = " /meta-qcom-auto/recipes-kernel/linux/devicetree-qcom-gvm.bb"
+    BBMASK:append = " /meta-qcom-auto/recipes-security/securemsm-devicetree/"
     BBMASK:append = " /meta-qcom-auto-extras/(?!recipes-core/time-genoff/|recipes-tools/can-firmware/)"
+
+  shikra-evk-auto-systemd: |
+    # systemd 259.5 already uses Set/BusVTableMember; this patch was written for the
+    # older Hashmap API and fails to compile. Match shikra-evk (stock systemd) and
+    # accept the unpatched sd-bus vtable use-after-free (fixed upstream in 259.8+).
+    SRC_URI:remove = "file://0001-sd-bus-drop-half-registered-vtable-members-on-failur.patch"
+
+  shikra-evk-auto-pulseaudio: |
+    # meta-qcom-auto pulseaudio patches predate GCC 14, which turned these warnings into
+    # errors: monitor-soundcard stores an open() fd in a FILE* (-Wint-conversion) and the
+    # volume-ramp patches 'return 0' from a void function (-Wreturn-mismatch).
+    # Same workaround as the agm/ar-audio-* recipes.
+    CFLAGS:append:pn-pulseaudio = " -Wno-int-conversion -Wno-return-mismatch -Wno-incompatible-pointer-types -Wno-implicit-function-declaration"
 
   shikra-evk-auto-extras: |
     IMAGE_INSTALL:append = " time-genoff mpc5746-firmware"

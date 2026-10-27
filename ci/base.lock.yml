@@ -11,6 +11,6 @@ overrides:
         meta-selinux:
             commit: 1c3a699f363167571ab39fecb0fe6f56691a4e20
         bitbake:
-            commit: 6e260eb6ab1631607ea414d9ff8ede1155faa5d9
+            commit: dc2bb660a85e2e76ae4ce6e02baae73b28f0593d
         meta-virtualization:
             commit: 18d58082b2458cf85438ac6e0f2f1fd0153318cb
