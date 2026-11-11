@@ -41,7 +41,7 @@ EXTRA_OEMAKE:append:gvm-gen5 = " 'AUTO_VIRT_ABL=1' \
                                'ENABLE_LE_VARIANT=false' \
                                'AUTO_LVGVM_ABL=1' "
 
-EXTRA_OEMAKE:append:qclinux-gvm-gen5 = " 'AUTO_VIRT_ABL=1' \
+EXTRA_OEMAKE:append:gvm-omnix = " 'AUTO_VIRT_ABL=1' \
                                'DISABLE_KERNEL_PROTOCOL=1' \
                                'LV_GVM_KM_VIRT=1' \
                                'ENABLE_LE_VARIANT=false' \
@@ -92,7 +92,7 @@ do_deploy:append:gvm-gen5() {
     install -m 0644 ${S}/../LinuxLoader.efi ${DEPLOYDIR}
 }
 
-do_deploy:append:qclinux-gvm-gen5() {
+do_deploy:append:gvm-omnix() {
     install -m 0644 ${S}/../LinuxLoader.efi ${DEPLOYDIR}
 }
 

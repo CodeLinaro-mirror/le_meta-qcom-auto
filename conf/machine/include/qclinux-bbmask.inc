@@ -235,12 +235,10 @@ MISSING_RECIPE_SRCLIST_BASELINE_LV060 += "\
     meta-qcom-auto/recipes-graphics/wayland/weston-sdm-extension-headers_git.bb \
     meta-qcom-auto/recipes-graphics/wayland/weston-sdm-extension_1.0.0.bb \
     meta-qcom-auto/recipes-kernel/edk2/edk2_git.bb \
-    meta-qcom-auto/recipes-kernel/edk2/edk2_5.0.bb \
     meta-qcom-auto/recipes-kernel/oot-dtbo/oot-dtbo.bb \
     meta-qcom-auto/recipes-kernel/linux-msm/qcom-dtc-native.bb \
     meta-qcom-auto/recipes-kernel/linux/kernel-basedevicetree.bb \
     meta-qcom-auto/recipes-kernel/dtc/dtc-aosp.bb \
-    meta-qcom-auto/recipes-kernel/kernel-aosp-tools/kernel-aosp-tools-native.bb \
     meta-qcom-auto/recipes-kiumd/dspfirmware-mount/dspfirmware-mount_git.bb \
     meta-qcom-auto/recipes-kiumd/gvm-net-config/gvm-net-config_git.bb \
     meta-qcom-auto/recipes-kiumd/kiumd-headers/kiumd-headers_git.bb \
