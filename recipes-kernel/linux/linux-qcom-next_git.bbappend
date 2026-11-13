@@ -42,6 +42,7 @@ SRC_URI:append = " \
     file://usb/0015-PENDING-usb-Fix-eUSB2-PHY-compliance-issues-CV9-TD-9.patch \
     file://usb/0016-PENDING-phy-ptn3222-Add-support-to-parse-the-param-f.patch \
     file://usb/0017-PENDING-phy-qcom-snps-femto-v2-Add-minimal-EUD-detec.patch \
+    file://0005-iommu-allow-fault-handler-to-coexist-with-DMA-API-domain-cookie.patch \
     file://0014-mailbox-qcom-cpucp-restructure-the-cpucp-mailbox-dri.patch \
     file://0015-scmi-support-for-scmi-vendor-protocol-and-log-driver.patch \
     file://0016-arm64-dts-qcom-nord-add-reg-names-to-cpucp-mbox-node.patch \
