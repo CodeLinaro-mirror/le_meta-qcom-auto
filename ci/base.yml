@@ -3,7 +3,8 @@
 header:
   version: 14
   includes:
-    - ci/base.lock.yml
+    - repo: meta-qcom
+      file: ci/base.lock.yml
 
 distro: nodistro
 
