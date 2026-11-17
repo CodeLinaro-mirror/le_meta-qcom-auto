@@ -59,3 +59,8 @@ do_install:append:monaco() {
     fi
 }
 
+do_install:append:qcom() {
+    if ${@bb.utils.contains('MACHINE_FEATURES', 'qti-umd', 'true', 'false', d)}; then
+        sed -i 's|^opts="--modules=systemd-notify.so"|opts="--idle-time=0 --socket=wayland-0 --modules=systemd-notify.so,compositor-pm-ds-snservice.so --log=/tmp/weston.log"|' ${D}${bindir}/weston-start.sh
+    fi
+}
