@@ -42,6 +42,5 @@ RDEPENDS:${PN}:remove = "${@bb.utils.contains('DISTRO_NAME', 'headless', 'lttng-
 # NOTE: This section will be removed once the blocked recipes are unblocked.
 # =============================================================================
 # exfat-utils renamed to exfatprogs in wrynose OE upstream
-# rtla: requires kernel source build artifacts (libbpf Makefile.config) not available
-RDEPENDS:${PN}:remove = "exfat-utils rtla"
+RDEPENDS:${PN}:remove = "exfat-utils"
 RDEPENDS:${PN}:append = " exfatprogs"
