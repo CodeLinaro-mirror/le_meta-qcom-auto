@@ -23,6 +23,7 @@ SRC_URI:append = " \
     file://0001-QCLINUX-iommu-arm-smmu-protect-the-dereference-of-ad.patch \
     file://0002-arm-smmu-add-qcom-secure-vmid.patch \
     file://0003-arm-smmu-qcom-enable-secure-pagetable-alloc.patch \
+    file://0006-arm-smmu-qcom-zero-secure-pgtable-pages.patch \
     file://0004-firmware-qcom_scm-add-assign_mem_regions.patch \
     file://0001-PENDING-firmware-qcom-scm-Export-dump-mode-caps-API.patch \
     file://usb/0001-usb-dwc3-qcom-Ensure-VBUS_VALID-is-set-after-resume.patch \
