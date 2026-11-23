@@ -86,18 +86,6 @@ def fix_scm_h(txt):
 
 patch(f'{src}/include/uapi/misc/scm_user_intf.h', fix_scm_h)
 
-# 6. qcom_dload_mode.c: comment out qcom_scm_get_dump_mode_caps call
-def fix_dload(txt):
-    txt = re.sub(
-        r'(return\s+qcom_scm_get_dump_mode_caps[^;]*;)',
-        r'return -ENOSYS; /* kernel 7.1: qcom_scm_get_dump_mode_caps removed */',
-        txt, flags=re.DOTALL)
-    # Remove now-unused dload_cookie variable declaration in qcom_dload_query_caps
-    txt = re.sub(r'\n\tu32 dload_cookie;\n', '\n', txt)
-    return txt
-
-patch(f'{src}/drivers/qcom_dload_mode.c', fix_dload)
-
 # 7. qcom_io_mem.c: gpu_parent_remove int->void
 def fix_io_mem(txt):
     txt = re.sub(r'static int (gpu_parent_remove\(struct platform_device \*pdev\))',
