@@ -12,6 +12,7 @@ VIRTIO_SRC ?= "${TARGET_DIR}vendor/qcom/opensource/virtio-video"
 VIRTIO_SRC:gvm-gen5 = "${TARGET_DIR}vendor/qcom/opensource/virtio-video/gen5"
 VIRTIO_SRC:gvm-gen4-5 = "${TARGET_DIR}vendor/qcom/opensource/virtio-video/gen4"
 SRC_URI = "${PATH_TO_REPO}/${VIRTIO_SRC}/.git;protocol=${PROTO};destsuffix=${VIRTIO_SRC};usehead=1"
+SRC_URI:append:gvm-gen4-5 = " file://msm-virtio-video-load.conf"
 SRCREV = "${AUTOREV}"
 
 S = "${UNPACKDIR}/${VIRTIO_SRC}"
@@ -48,4 +49,11 @@ do_install:append() {
         install -Dm0644 "${S}/include/vidc_hw_virt.h" \
             "${D}${includedir}/kernel-module-msm-virtio-video/vidc_hw_virt.h"
     fi
+    if [ -f ${UNPACKDIR}/msm-virtio-video-load.conf ]; then
+        install -d -m 0755 ${D}${sysconfdir}/modules-load.d
+        install -m 0644 ${UNPACKDIR}/msm-virtio-video-load.conf \
+            ${D}${sysconfdir}/modules-load.d/msm-virtio-video-load.conf
+    fi
 }
+
+FILES:${PN} += "${sysconfdir}/modules-load.d/*"
