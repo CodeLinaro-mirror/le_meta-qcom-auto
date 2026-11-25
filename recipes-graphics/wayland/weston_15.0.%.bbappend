@@ -1,7 +1,10 @@
 FILESEXTRAPATHS:append := " :${THISDIR}/weston:"
 
+DEPENDS += "gbm gbm-headers weston-sdm-extension-headers"
+
 SRC_URI += "file://0001-weston-15-install-sdm-backend-helper-interfaces.patch \
             file://0002-weston-15-port-qti-sdm-gbm-interfaces.patch \
+            file://0016-weston-15-port-qti-gbm-renderer.patch \
 "
 
 do_install:append() {
