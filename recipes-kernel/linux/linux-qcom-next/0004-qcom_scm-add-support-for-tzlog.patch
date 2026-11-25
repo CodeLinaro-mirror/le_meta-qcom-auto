@@ -1,0 +1,177 @@
+From 4cd296b61c6ed99e7fdf46075e853dcd5125bbc9 Mon Sep 17 00:00:00 2001
+From: Yiftach Ariel <yariel@qti.qualcomm.com>
+Date: Thu, 24 Sep 2026 08:45:54 +0200
+Subject: [PATCH] qcom_scm: add support for tzlog
+
+Kernel 7 doesn't support tz-log.
+Add support for the required APIs.
+
+This is a bring-up compatibility patch for the downstream tz-log stack.
+
+Upstream-Status: Inappropriate [platform bring-up]
+
+Signed-off-by: Yiftach Ariel <yariel@qti.qualcomm.com>
+---
+ drivers/firmware/qcom/qcom_scm.c       | 104 +++++++++++++++++++++++++
+ include/linux/firmware/qcom/qcom_scm.h |  19 +++++
+ 2 files changed, 123 insertions(+)
+
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 8eac0903b197..75b14ebb0baa 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -433,6 +433,26 @@ static int qcom_scm_set_boot_addr_mc(void *entry, unsigned int flags)
+ 	return qcom_scm_call(__scm->dev, &desc, NULL);
+ }
+ 
++static int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_INFO,
++		.cmd = QCOM_SCM_INFO_GET_FEAT_VERSION_CMD,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = feat_id,
++		.arginfo = QCOM_SCM_ARGS(1),
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	if (version)
++		*version = res.result[0];
++
++	return ret;
++}
++
+ /**
+  * qcom_scm_set_warm_boot_addr() - Set the warm boot address for all cpus
+  * @entry: Entry point function for the cpus
+@@ -1346,6 +1366,90 @@ int qcom_scm_camera_update_camnoc_qos(u32 use_case_id, u32 cam_qos_cnt,
+ }
+ EXPORT_SYMBOL_GPL(qcom_scm_camera_update_camnoc_qos);
+ 
++int qcom_scm_get_tz_log_feat_id(u64 *version)
++{
++	return __qcom_scm_get_feat_version(__scm->dev, QCOM_SCM_FEAT_LOG_ID, version);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_get_tz_log_feat_id);
++
++int qcom_scm_get_tz_feat_id_version(u64 feat_id, u64 *version)
++{
++	return __qcom_scm_get_feat_version(__scm->dev, feat_id, version);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_get_tz_feat_id_version);
++
++int qcom_scm_register_qsee_log_buf(phys_addr_t buf, size_t len)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_QSEELOG,
++		.cmd = QCOM_SCM_QSEELOG_REGISTER,
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
++		.args[0] = buf,
++		.args[1] = len,
++		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW),
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	return ret ? : res.result[0];
++}
++EXPORT_SYMBOL_GPL(qcom_scm_register_qsee_log_buf);
++
++int qcom_scm_query_log_status(u64 *status)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_QSEELOG,
++		.cmd = QCOM_SCM_QUERY_LOG_STATUS,
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS
++	};
++	struct qcom_scm_res res;
++
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++	if (!ret)
++		*status = res.result[0];
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_query_log_status);
++
++int qcom_scm_request_encrypted_log(phys_addr_t buf,
++					size_t len,
++					uint32_t log_id,
++					bool is_full_tz_logs_supported,
++					bool is_full_tz_logs_enabled)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_QSEELOG,
++		.cmd = QCOM_SCM_REQUEST_ENCR_LOG_ID,
++		.owner = ARM_SMCCC_OWNER_TRUSTED_OS,
++		.args[0] = buf,
++		.args[1] = len,
++		.args[2] = log_id
++	};
++	struct qcom_scm_res res;
++
++	if (is_full_tz_logs_supported) {
++		if (is_full_tz_logs_enabled) {
++			/* requesting full logs */
++			desc.args[3] = 1;
++		} else {
++			/* requesting incremental logs */
++			desc.args[3] = 0;
++		}
++		desc.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW);
++	} else {
++		desc.arginfo = QCOM_SCM_ARGS(3, QCOM_SCM_RW);
++	}
++	ret = qcom_scm_call(__scm->dev, &desc, &res);
++
++	return ret ? : res.result[0];
++}
++EXPORT_SYMBOL_GPL(qcom_scm_request_encrypted_log);
++
+ static int __qcom_scm_assign_mem(struct device *dev, phys_addr_t mem_region,
+ 				 size_t mem_sz, phys_addr_t src, size_t src_sz,
+ 				 phys_addr_t dest, size_t dest_sz)
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index 9d3dedae3797..57036a608e24 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -63,6 +63,18 @@ enum qcom_scm_ice_cipher {
+ #define QCOM_SCM_SVC_CAMERA       0x18
+ #define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS       0xA
+ #define QCOM_SCM_CAMERA_MAX_QOS_CNT       2
++#define QCOM_SCM_INFO_GET_FEAT_VERSION_CMD  0x03
++
++/* TOS Services and Function IDs */
++#define QCOM_SCM_SVC_QSEELOG            0x01
++#define QCOM_SCM_QSEELOG_REGISTER       0x06
++#define QCOM_SCM_REQUEST_ENCR_LOG_ID        0x0c
++#define QCOM_SCM_QUERY_LOG_STATUS           0x0f
++
++/* Feature IDs for QCOM_SCM_INFO_GET_FEAT_VERSION */
++#define QCOM_SCM_TZ_DBG_ETM_FEAT_ID     0x08
++#define QCOM_SCM_FEAT_LOG_ID            0x0a
++#define QCOM_SCM_MP_CP_FEAT_ID          0x0c
+ 
+ struct qcom_scm_camera_qos {
+ 	u32 offset;
+@@ -111,6 +123,13 @@ int qcom_scm_set_cold_boot_addr(void *entry);
+ extern void qcom_scm_set_vmid_by_word(u64 *srcvm, int vmid);
+ int qcom_scm_camera_update_camnoc_qos(u32 use_case_id, u32 qos_cnt,
+ 				      struct qcom_scm_camera_qos *scm_buf);
++extern int qcom_scm_get_tz_log_feat_id(u64 *version);
++extern int qcom_scm_get_tz_feat_id_version(u64 feat_id, u64 *version);
++extern int qcom_scm_register_qsee_log_buf(phys_addr_t buf, size_t len);
++extern int qcom_scm_request_encrypted_log(phys_addr_t buf,
++			size_t len, uint32_t log_id, bool is_full_tz_logs_supported,
++			bool is_full_tz_logs_enabled);
++extern int qcom_scm_query_log_status(u64 *status);
+ int qcom_scm_set_warm_boot_addr(void *entry);
+ void qcom_scm_cpu_power_down(u32 flags);
+ int qcom_scm_set_remote_state(u32 state, u32 id);

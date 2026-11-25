@@ -1,0 +1,111 @@
+From 285b8aecfce7cd15c0f18490a09353bf25a6abe8 Mon Sep 17 00:00:00 2001
+From: Yiftach Ariel <yariel@qti.qualcomm.com>
+Date: Thu, 24 Sep 2026 08:37:58 +0200
+Subject: [PATCH] qcom_tzmem_register: fix use on kernel 7
+
+Kernel 7 doesn't have the qcom_tzmem_register/deregister APIs. Instead,
+call the underlying APIs.
+
+In addition, add the tz-log as a downstream patch.
+
+This is a bring-up compatibility patch for the downstream
+safelinux-sec-modules stack.
+
+Upstream-Status: Inappropriate [platform bring-up]
+
+Signed-off-by: Yiftach Ariel <yariel@qti.qualcomm.com>
+---
+ Kbuild                      |   4 +-
+ drivers/scm_user_intf_sec.c |  10 +-
+ drivers/tz_ffi.c            |   9 +-
+ 3 files changed, 6 insertions(+), 11 deletions(-)
+
+diff --git a/Kbuild b/Kbuild
+index 04f8158..e13c36b 100644
+--- a/Kbuild
++++ b/Kbuild
+@@ -4,14 +4,14 @@ obj-m += qtee_shmbridge.o
+ qtee_shmbridge-objs := drivers/qtee_shmbridge.o
+ 
+ ifneq ($(findstring 5.14.0,$(KERNELRELEASE)),)
+-	obj-m += tz_log.o
+-	tz_log-objs := drivers/tz_log.o
+ 	obj-m += qcom_scm_oot.o
+ 	qcom_scm_oot-objs := drivers/qcom_scm_oot.o
+ 	obj-m += smcinvoke.o
+ 	smcinvoke-objs := drivers/smcinvoke.o
+ endif
+ 
++obj-m += tz_log.o
++tz_log-objs := drivers/tz_log.o
+ obj-m += scm_user_intf_sec.o
+ 
+ ifeq ($(findstring 5.14.0,$(KERNELRELEASE)),)
+diff --git a/drivers/scm_user_intf_sec.c b/drivers/scm_user_intf_sec.c
+index 306e408..5502447 100644
+--- a/drivers/scm_user_intf_sec.c
++++ b/drivers/scm_user_intf_sec.c
+@@ -573,14 +573,11 @@ static int qcom_scm_get_scm_drvdata(void **scm_drvdata)
+ 
+ static int qcom_scm_intf_probe(struct platform_device *pdev)
+ {
+-	uint32_t ns_vm_perms[] = {QCOM_SCM_PERM_RW};
+-	uint32_t ns_vmids[] = {QCOM_SCM_VMID_HLOS};
+ 	struct scm_dev_data *dev_data = NULL;
+ 	struct device_node *mem_node = NULL;
+ 	struct reserved_mem *rmem = NULL;
+ 	struct device *dev = &pdev->dev;
+ 	static void *scm_drvdata = NULL;
+-	uint32_t ns_vmid_num = 1;
+ 	int ret = 0;
+ 
+ 	if (!qcom_scm_is_available())
+@@ -640,7 +640,7 @@ static int qcom_scm_intf_probe(struct platform_device *pdev)
+ 			return -EINVAL;
+ 		}
+ 
+-		ret = 0; /* qcom_tzmem_register: removed in kernel 7.0 */
++		ret = qcom_tzmem_shm_bridge_create(rmem->base, rmem->size, &g_tzmem_handle);
+ 		if (ret) {
+ 			dev_err(dev, "%s: Failed to tzmem register. err %d\n", __func__, ret);
+ 			misc_deregister(&dev_data->scm_miscdev);
+@@ -658,7 +658,7 @@ static void qcom_scm_intf_remove(struct platform_device *pdev)
+ 
+ #ifndef CONFIG_SAFELINUX_KERNEL
+ 	if (g_tzmem_handle) {
+-		/* qcom_tzmem_deregister: removed in kernel 7.0 */
++		qcom_tzmem_shm_bridge_delete(g_tzmem_handle);
+ 	}
+ #endif
+ 
+diff --git a/drivers/tz_ffi.c b/drivers/tz_ffi.c
+index bc576a7..55521ed 100644
+--- a/drivers/tz_ffi.c
++++ b/drivers/tz_ffi.c
+@@ -392,10 +392,7 @@ static int tz_ffi_probe(struct platform_device *pdev)
+ 	struct device *dev = &pdev->dev;
+ 	dma_addr_t mem_info_paddr = 0;
+ 	mem_info_t *mem_info = NULL;
+-	uint32_t ns_vm_perms[] = {};
+ 	uint64_t tzmem_handle = 0;
+-	uint32_t ns_vmids[] = {};
+-	uint32_t ns_vmid_num = 0;
+ 	size_t actual_size = 0;
+ 	uint8_t crc8 = 0;
+ 	int ret = 0;
+@@ -429,6 +429,7 @@ static int tz_ffi_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 	}
+ 
++	ret = qcom_tzmem_shm_bridge_create(mem_info_paddr, size, &tzmem_handle);
+ 	ret = 0; /* qcom_tzmem_register: removed in kernel 7.0 */
+ 	if (ret) {
+ 		dev_err(dev, "Failed to create tzffi bridge, ret %d\n", ret);
+@@ -461,6 +462,6 @@ static int tz_ffi_probe(struct platform_device *pdev)
+ 		}
+ 	} while (0);
+ 
+-	/* qcom_tzmem_deregister: removed in kernel 7.0 */
++	qcom_tzmem_shm_bridge_delete(tzmem_handle);
+ 	dma_free_coherent(dev, size, mem_info, mem_info_paddr);
+ 	of_reserved_mem_device_release(dev);

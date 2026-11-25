@@ -10,9 +10,15 @@ SRC_URI = "git://github.com/qualcomm-linux/kernel-topics.git;branch=refs/tags/no
 # Additional kernel configs.
 SRC_URI:append = " \
     file://configs/bsp-additions.cfg \
+    file://disable-tee.cfg \
+    file://disable-qseecom.cfg \
+    file://disable-qce.cfg \
     file://0001-qcom_scm_addon-Enable-qcom-scm-addons.patch \
+    file://0002-qcom_scm-add-qcom_scm_she_op.patch \
     file://0002-qcom_scm-add-legacy-qtee-smcinvoke-helper.patch \
     file://0003-qcom-scm-allow-qseecom-on-nord.patch \
+    file://0004-qcom_scm-add-support-for-tzlog.patch \
+    file://0005-qcom_scm-combined-waitq-and-skip_mutex-fixes.patch \
     file://0002-pmdomain-core-Skip-sync_state-when-pd_ignore_unused-.patch \
     file://0001-QCLINUX-iommu-arm-smmu-protect-the-dereference-of-ad.patch \
     file://0002-arm-smmu-add-qcom-secure-vmid.patch \

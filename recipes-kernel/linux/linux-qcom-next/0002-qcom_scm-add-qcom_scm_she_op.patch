@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AU.0.3.0 porting <yariel@qti.qualcomm.com>
+Date: Wed, 14 Oct 2026 00:00:00 -0700
+Subject: [PATCH] qcom_scm: add qcom_scm_she_op
+
+Add qcom_scm_she_op() for the SHE (Secure Hardware Extension) service
+(SVC 0x21, cmd 0x1). It issues the call through qcom_scm_call_atomic()
+and is exported for the safelinux scm_user_intf SHE client module.
+Ported from the nord qcom_scm_addon implementation.
+
+Signed-off-by: AU.0.3.0 porting <yariel@qti.qualcomm.com>
+
+Upstream-Status: Inappropriate
+---
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index c545b3cc76bf..ce717c891249 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -361,6 +361,37 @@
+ 	}
+ }
+ 
++/**
++ * qcom_scm_she_op() - request TZ SHE (Secure Hardware Extension) service
++ *		       to perform crypto operations based on SHE tables.
++ */
++int qcom_scm_she_op(u64 _arg1, u64 _arg2, u64 _arg3, u64 _arg4, u64 *res1)
++{
++	int ret;
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_SHE,
++		.cmd = QCOM_SCM_SHE_ID,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_VAL, QCOM_SCM_VAL,
++					 QCOM_SCM_RW, QCOM_SCM_VAL),
++	};
++	struct qcom_scm_res res = {};
++
++	desc.args[0] = _arg1;
++	desc.args[1] = _arg2;
++	desc.args[2] = _arg3;
++	desc.args[3] = _arg4;
++
++	ret = qcom_scm_call_atomic(__scm ? __scm->dev : NULL, &desc, &res);
++
++	/* The result from SHE service must be handled by the SHE client */
++	if (!ret && res1)
++		*res1 = res.result[0];
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(qcom_scm_she_op);
++
+ static bool __qcom_scm_is_call_available(struct device *dev, u32 svc_id,
+ 					 u32 cmd_id)
+ {
+diff --git a/drivers/firmware/qcom/qcom_scm.h b/drivers/firmware/qcom/qcom_scm.h
+index 9b288e4fa2bf..018b92b03954 100644
+--- a/drivers/firmware/qcom/qcom_scm.h
++++ b/drivers/firmware/qcom/qcom_scm.h
+@@ -167,6 +167,9 @@
+ #define QCOM_SCM_SVC_GPU			0x28
+ #define QCOM_SCM_SVC_GPU_INIT_REGS		0x01
+ 
++#define QCOM_SCM_SVC_SHE			0x21
++#define QCOM_SCM_SHE_ID				0x1
++
+ /* ARM_SMCCC_OWNER_TRUSTED_OS calls */
+ 
+ #define QCOM_SCM_SVC_SMCINVOKE			0x06
+diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
+index 57036a608e24..f6bf764e89f0 100644
+--- a/include/linux/firmware/qcom/qcom_scm.h
++++ b/include/linux/firmware/qcom/qcom_scm.h
+@@ -164,6 +164,7 @@
+ 
+ int qcom_scm_io_readl(phys_addr_t addr, unsigned int *val);
+ int qcom_scm_io_writel(phys_addr_t addr, unsigned int val);
++int qcom_scm_she_op(u64 _arg1, u64 _arg2, u64 _arg3, u64 _arg4, u64 *res1);
+ 
+ bool qcom_scm_restore_sec_cfg_available(void);
+ int qcom_scm_restore_sec_cfg(u32 device_id, u32 spare);
