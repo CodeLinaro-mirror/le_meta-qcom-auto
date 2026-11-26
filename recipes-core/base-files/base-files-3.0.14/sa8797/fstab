@@ -25,8 +25,8 @@
 # OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 # IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-# Changes from Qualcomm Innovation Center, Inc. are provided under the following license:
-# Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+# Changes from Qualcomm Technologies, Inc. are provided under the following license:
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 # SPDX-License-Identifier: BSD-3-Clause-Clear
 
 # stock fstab - you probably want to override this with a machine specific one
@@ -38,7 +38,7 @@ tmpfs                /run            tmpfs     mode=0755,nodev,nosuid,strictatim
 tmpfs                /var/volatile   tmpfs     defaults              0  0
 tmpfs                /media/ram      tmpfs     defaults,noauto       0  0
 
-PARTLABEL=userdata   /data           auto      defaults,noauto_da_alloc,discard,nodev,nofail,x-systemd.growfs   0  2
+PARTLABEL=userdata   /data           ext4      defaults,discard,nodev,nofail,x-systemd.growfs,x-systemd.makefs   0  2
 #PARTLABEL=bluetooth  /bluetooth      auto      defaults,ro,slotselect           0  0
 #PARTLABEL=dsp        /dsp            auto      defaults,ro,slotselect           0  0
 #PARTLABEL=modem      /firmware       auto      defaults,ro,slotselect           0  0
@@ -46,7 +46,7 @@ PARTLABEL=persist    /persist            auto      defaults                     
 
 # Bind /home to /data
 /data                /home                auto       defaults,bind         0  0
-overlay /var overlay x-systemd.requires=systemd-modules-load.service,x-systemd.requires=/data,x-systemd.requires=/persist,lowerdir=/persist,upperdir=/data/var_upper,workdir=/data/var_work 0 0
+overlay /var overlay x-systemd.requires=systemd-modules-load.service,x-systemd.requires=pvm-userdata-init.service,x-systemd.requires=/data,x-systemd.requires=/persist,lowerdir=/persist,upperdir=/data/var_upper,workdir=/data/var_work 0 0
 
 # uncomment this if your device has a SD/MMC/Transflash slot
 #/dev/mmcblk0p1       /media/card          auto       defaults,sync,noauto  0  0
