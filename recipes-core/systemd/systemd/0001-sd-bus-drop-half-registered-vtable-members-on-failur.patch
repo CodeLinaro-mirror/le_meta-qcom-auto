@@ -31,8 +31,8 @@ index c25c40ff37..4ca28e4016 100644
 +         * failing, so they don't dangle once the slot and node are freed. */
 +        if (s && s->node_vtable.interface)
 +                for (v = bus_vtable_next(vtable, vtable); v->type != _SD_BUS_VTABLE_END; v = bus_vtable_next(vtable, v)) {
-+                        struct vtable_member key = {}, *x;
-+                        Hashmap *map;
++                        BusVTableMember key = {}, *x;
++                        Set *map;
 +
 +                        if (v->type == _SD_BUS_VTABLE_METHOD) {
 +                                map = bus->vtable_methods;
@@ -52,9 +52,9 @@ index c25c40ff37..4ca28e4016 100644
 +                        key.path = n->path;
 +                        key.interface = s->node_vtable.interface;
 +
-+                        x = hashmap_get(map, &key);
++                        x = set_get(map, &key);
 +                        if (x && x->parent == &s->node_vtable) {
-+                                assert_se(hashmap_remove(map, &key) == x);
++                                assert_se(set_remove(map, &key) == x);
 +                                free(x);
 +                        }
 +                }

@@ -26,16 +26,6 @@ SRC_URI:append:gen5 = " \
              ${@bb.utils.contains('MACHINE_FEATURES', 'early-ramdisk-init', 'file://0001-systemd-add-mm-vfio-script-wait-in-systemd-init-proc.patch', '', d)} \
 "
 
-# bus-objects.c fail-cleanup block uses stale type names from before the rename
-# commit (struct vtable_member->BusVTableMember, Hashmap*->Set*, hashmap_*/set_*).
-do_compile:prepend() {
-    f="${S}/src/libsystemd/sd-bus/bus-objects.c"
-    sed -i 's/\bstruct vtable_member\b/BusVTableMember/g' "$f"
-    sed -i 's/\bHashmap \*map;/Set *map;/' "$f"
-    sed -i 's/\bhashmap_get(map,/set_get(map,/g' "$f"
-    sed -i 's/\bhashmap_remove(map,/set_remove(map,/g' "$f"
-}
-
 do_install:append() {
    if ${@bb.utils.contains_any('MACHINE_FEATURES', 'qti-umd', 'false', 'true', d)} ; then
       install -d ${D}/${base_libdir}/systemd/system-sleep
