@@ -15,6 +15,7 @@ IMAGE_INSTALL += "\
     ${@bb.utils.contains('MACHINE_FEATURES', 'qti-umd', 'packagegroup-qti-umd', '', d)} \
     ${@bb.utils.contains('VARIANT', 'debug', 'packagegroup-qti-debug', '', d)} \
     ${@bb.utils.contains('COMBINED_FEATURES', 'qti-qcnode', 'packagegroup-qti-qcnode', '', d)} \
+    ${@bb.utils.contains('DISTRO_FEATURES', 'qti-cv-robotics', 'packagegroup-qti-cv-robotics', '', d)} \
     "
 
 IMAGE_INSTALL:append:gen5 = " packagegroup-qti-multimedia"
