@@ -33,7 +33,7 @@ RM_WORK_EXCLUDE += "${PN}"
 inherit autotools pkgconfig
 
 EXTRA_OECONF += "\
-    --with-glib --enable-alsalib\
+    --with-glib --enable-alsalib --disable-agm-server\
 "
 EXTRA_OECONF += "--with-syslog=yes --with-agm_log_debug_enable=no --with-dbus=yes \
     --with-no_tinycompress=yes --with-use_default_acdb_path=yes --with-automotive=yes \
