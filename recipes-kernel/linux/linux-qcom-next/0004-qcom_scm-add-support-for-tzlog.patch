@@ -161,7 +161,7 @@ index 9d3dedae3797..57036a608e24 100644
  
  struct qcom_scm_camera_qos {
  	u32 offset;
-@@ -111,6 +123,13 @@ int qcom_scm_set_cold_boot_addr(void *entry);
+@@ -111,8 +123,15 @@ int qcom_scm_set_cold_boot_addr(void *entry);
  extern void qcom_scm_set_vmid_by_word(u64 *srcvm, int vmid);
  int qcom_scm_camera_update_camnoc_qos(u32 use_case_id, u32 qos_cnt,
  				      struct qcom_scm_camera_qos *scm_buf);
@@ -172,6 +172,8 @@ index 9d3dedae3797..57036a608e24 100644
 +			size_t len, uint32_t log_id, bool is_full_tz_logs_supported,
 +			bool is_full_tz_logs_enabled);
 +extern int qcom_scm_query_log_status(u64 *status);
+ int qcom_scm_ddrbw_profiler(phys_addr_t in_buf, size_t in_buf_size,
+ 			    phys_addr_t out_buf, size_t out_buf_size);
  int qcom_scm_set_warm_boot_addr(void *entry);
  void qcom_scm_cpu_power_down(u32 flags);
  int qcom_scm_set_remote_state(u32 state, u32 id);
