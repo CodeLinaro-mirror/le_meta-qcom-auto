@@ -26,7 +26,7 @@ DEPENDS:append:gvm-gen4-5 = " display-intf-headers"
 
 PR = "r8"
 
-DISPLAY_DIR = "${@bb.utils.contains_any('PREFERRED_PROVIDER_virtual/kernel', 'linux-qcom-custom linux-qcom-custom-rt linux-qcom-next',"vendor/qcom/opensource/display-core", "${TARGET_DIR}display/display-hal", d)}"
+DISPLAY_DIR = "${@bb.utils.contains_any('PREFERRED_PROVIDER_virtual/kernel', 'linux-qcom-custom linux-qcom-custom-rt linux-qcom-next linux-qcom-es',"vendor/qcom/opensource/display-core", "${TARGET_DIR}display/display-hal", d)}"
 DISPLAY_DIR:sa8775 = "${TARGET_DIR}display/display-hal"
 DISPLAY_DIR:sa7255 = "${TARGET_DIR}display/display-hal"
 DISPLAY_DIR:gvm-gen5 = "vendor/qcom/opensource/display-core"
