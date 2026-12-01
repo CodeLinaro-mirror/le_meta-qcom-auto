@@ -115,6 +115,7 @@ SRC_URI:append:gvm-omnix = " \
     file://0004-uapi-add-habmmid-header.patch \
     file://0005-uapi-add-hab_ioctl-header.patch \
     file://0006-uapi-add-ion-header.patch \
+    file://0007-PENDING-remoteproc-qcom-Export-SSR-subsystem-APIs-fo.patch \
 "
 
 # Pin to a specific commit once you know it

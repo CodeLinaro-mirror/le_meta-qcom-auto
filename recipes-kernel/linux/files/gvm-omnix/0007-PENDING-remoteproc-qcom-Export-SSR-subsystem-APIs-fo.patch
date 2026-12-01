@@ -1,0 +1,81 @@
+From 11cbf137308603cfcdf3ec68648a24f293b1480a Mon Sep 17 00:00:00 2001
+From: Wei Liu <wliu8@qti.qualcomm.com>
+Date: Tue, 1 Dec 2026 13:03:28 +0530
+Subject: [PATCH] remoteproc: qcom: Export SSR subsystem APIs for
+ virtio_ssr
+
+Export qcom_ssr_get_subsys() and add qcom_notify_ssr_clients() so that
+the out-of-tree virtio_ssr driver can forward SSR events received from
+the host to local SSR notifier clients.
+
+Signed-off-by: Wei Liu <wliu8@qti.qualcomm.com>
+---
+ drivers/remoteproc/qcom_common.c | 18 +++++++++++++++++-
+ drivers/remoteproc/qcom_common.h |  4 ++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/remoteproc/qcom_common.c b/drivers/remoteproc/qcom_common.c
+index 5294e32..d5d2a70 100644
+--- a/drivers/remoteproc/qcom_common.c
++++ b/drivers/remoteproc/qcom_common.c
+@@ -379,7 +379,7 @@ void qcom_remove_smd_subdev(struct rproc *rproc, struct qcom_rproc_subdev *smd)
+ }
+ EXPORT_SYMBOL_GPL(qcom_remove_smd_subdev);
+ 
+-static struct qcom_ssr_subsystem *qcom_ssr_get_subsys(const char *name)
++struct qcom_ssr_subsystem *qcom_ssr_get_subsys(const char *name)
+ {
+ 	struct qcom_ssr_subsystem *info;
+ 
+@@ -404,6 +404,7 @@ out:
+ 	mutex_unlock(&qcom_ssr_subsys_lock);
+ 	return info;
+ }
++EXPORT_SYMBOL_GPL(qcom_ssr_get_subsys);
+ 
+ /**
+  * qcom_register_ssr_notifier() - register SSR notification handler
+@@ -540,6 +541,21 @@ void qcom_remove_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr)
+ }
+ EXPORT_SYMBOL_GPL(qcom_remove_ssr_subdev);
+ 
++/**
++ * qcom_notify_ssr_clients() - notify SSR clients of a subsystem state change
++ * @info:	subsystem returned from qcom_ssr_get_subsys()
++ * @state:	SSR state, one of enum qcom_ssr_notify_type
++ * @data:	notification payload, may be NULL
++ *
++ * Return: the notifier chain return value.
++ */
++int qcom_notify_ssr_clients(struct qcom_ssr_subsystem *info, int state,
++			    struct qcom_ssr_notify_data *data)
++{
++	return srcu_notifier_call_chain(&info->notifier_list, state, data);
++}
++EXPORT_SYMBOL_GPL(qcom_notify_ssr_clients);
++
+ static void pdm_dev_release(struct device *dev)
+ {
+ 	struct auxiliary_device *adev = to_auxiliary_dev(dev);
+diff --git a/drivers/remoteproc/qcom_common.h b/drivers/remoteproc/qcom_common.h
+index b0e7e33..2da37cc 100644
+--- a/drivers/remoteproc/qcom_common.h
++++ b/drivers/remoteproc/qcom_common.h
+@@ -3,6 +3,7 @@
+ #define __RPROC_QCOM_COMMON_H__
+ 
+ #include <linux/remoteproc.h>
++#include <linux/remoteproc/qcom_rproc.h>
+ #include "remoteproc_internal.h"
+ #include <linux/soc/qcom/qmi.h>
+ 
+@@ -58,6 +59,9 @@ void qcom_remove_smd_subdev(struct rproc *rproc, struct qcom_rproc_subdev *smd);
+ void qcom_add_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr,
+ 			 const char *ssr_name);
+ void qcom_remove_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr);
++struct qcom_ssr_subsystem *qcom_ssr_get_subsys(const char *name);
++int qcom_notify_ssr_clients(struct qcom_ssr_subsystem *info, int state,
++			    struct qcom_ssr_notify_data *data);
+ 
+ void qcom_add_pdm_subdev(struct rproc *rproc, struct qcom_rproc_pdm *pdm);
+ void qcom_remove_pdm_subdev(struct rproc *rproc, struct qcom_rproc_pdm *pdm);
