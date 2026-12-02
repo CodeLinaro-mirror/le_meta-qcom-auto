@@ -15,7 +15,9 @@ defaults:
 repos:
   meta-qcom-auto:
   meta-qcom:
-    path: meta-qcom
+    url: https://github.com/qualcomm-linux/meta-qcom
+    branch: wrynose
+    commit: a580836673f3234b813182960f44d7ff02cc3100
 
   meta-lts-mixins:
     url: https://git.yoctoproject.org/meta-lts-mixins
