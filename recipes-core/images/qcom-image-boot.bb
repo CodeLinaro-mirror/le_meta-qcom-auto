@@ -23,7 +23,7 @@ BOOT_RAMDISK_IMG = "early-ramdisk-image-${PRODUCT}.rootfs.cpio.gz"
 # NORD_DDR_OVERLAYS    : DDR size overlays (L2), board-id-tagged by update_dtb_ddr_id
 NORD_BASE_DTB ?= "nord-ride.dtb"
 NORD_COMMON_OVERLAYS ?= "nord-ride_overlay.dtbo sa8797p-mm-vfio.dtbo sa8797p_audiolite_common.dtbo"
-NORD_VARIANT_OVERLAYS ?= "nord-ride-safe.dtbo nord-ride-non-safe-ivi.dtbo nord-ride-pcie-ep.dtbo"
+NORD_VARIANT_OVERLAYS ?= "nord-ride-safe.dtbo nord-ride-non-safe-ivi.dtbo nord-ride-pcie-ep.dtbo nord-rrd.dtbo"
 NORD_DDR_OVERLAYS ?= "nord-ddr-32gb_overlay.dtbo nord-ddr-48gb_overlay.dtbo nord-ddr-64gb_overlay.dtbo"
 do_make_dtb() {
     local stage="${UNPACKDIR}/nord-dtb-merge"
