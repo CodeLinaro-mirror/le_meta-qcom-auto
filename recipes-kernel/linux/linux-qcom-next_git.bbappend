@@ -1,6 +1,6 @@
 SECTION = "kernel"
 
-COMPATIBLE_MACHINE .= "|sa8797-ride-sx|gvm-omnix"
+COMPATIBLE_MACHINE .= "|sa8797-ride-sx|gvm-omnix|gen5"
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:${THISDIR}/files:${THISDIR}/files/patches:"
 
