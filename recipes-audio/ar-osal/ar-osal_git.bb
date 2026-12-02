@@ -11,6 +11,7 @@ AR_OSAL_AUDIO_LOG_UTIL_BRIDGE ?= "1"
 # depends on ss-services. The dependency chain will break at ss-service because it is bin-released.
 DEPENDS += "glib-2.0 libcutils audio-headers-export audio-utils ar-util libkiumd diag-lsm virtual/kernel-headers safelinux-cfg-modules system-core-headers common-headers"
 DEPENDS:append = " ${@bb.utils.contains('AR_OSAL_AUDIO_LOG_UTIL_BRIDGE', '1', 'audio-log-util', '', d)}"
+DEPENDS:append:gen5 = " libsoftsku"
 
 SRC_URI = "${PATH_TO_REPO}/vendor/qcom/opensource/args/.git;protocol=${PROTO};destsuffix=vendor/qcom/opensource/args;usehead=1"
 SRCREV = "${AUTOREV}"
