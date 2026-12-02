@@ -14,7 +14,7 @@ S = "${UNPACKDIR}/vendor/qcom/opensource/audio-ar-service/audio_driver/ar_dev_pl
 
 inherit cmake pkgconfig
 
-EXTRA_OECMAKE:append:gen5 = " -DENABLE_TARGET=sa8797"
+EXTRA_OECMAKE:append:gen5 = " -DENABLE_TARGET=gen5"
 
 RDEPENDS:${PN} += "audio-utils libkiumd"
 RDEPENDS:${PN}:append:gen5 = " ar-scmi"
