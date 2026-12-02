@@ -17,7 +17,7 @@ SRC_URI = "\
     file://0001-vfio-device-probe-service-remove-delay-after-start-o.patch \
 "
 
-SRCREV = "683d812002541732d92e5692ff56c96f28c772fe"
+SRCREV = "4a3af7003550975cef3fd46cca5d3c80cf40b994"
 
 S = "${WORKDIR}/vendor/qcom/opensource/safelinux-system-cfg"
 

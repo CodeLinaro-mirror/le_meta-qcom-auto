@@ -8,7 +8,7 @@ DEPENDS += "virtual/kernel"
 
 SRC_URI = "${CLO_LE_GIT}/platform/vendor/qcom-opensource/gunyah-drivers.git;branch=auto-vmm-kernel.lnx.1.0.r15-rel;protocol=${OSS_PROTO};destsuffix=vendor/qcom/opensource/gunyah-drivers"
 
-SRCREV = "8310446d77a67f38810c82374f0ebff06935cc2f"
+SRCREV = "b83b76856a6189626d5f499c42a34214dddfdfc6"
 
 S = "${WORKDIR}/vendor/qcom/opensource/gunyah-drivers"
 

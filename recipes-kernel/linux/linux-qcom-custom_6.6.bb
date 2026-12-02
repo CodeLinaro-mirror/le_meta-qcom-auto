@@ -11,7 +11,7 @@ COMPATIBLE_MACHINE = "sa8775|sa7255|gen5|qclinux-gvm-gen5"
 SRC_URI = "\
     ${CLO_LA_GIT}/kernel/qcom.git;branch=kernel.qclinux.1.0.r16-rel;protocol=${OSS_PROTO};destsuffix=kernel/kernel_platform/kernel \
 "
-SRCREV = "473ba322e11d0edc454e654c0d01f049bad86ba0"
+SRCREV = "71406ae409831b8f9a619e6b9e95031b9c7b6240"
 SRC_URI:append:qclinux-gvm-gen5 = " \
     file://configs/kernel_defconfig \
     file://kernel-gvm/0001-QcLinux-kernel-adapt-LVGVM.patch \

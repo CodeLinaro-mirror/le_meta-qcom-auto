@@ -7,7 +7,7 @@ LIC_FILES_CHKSUM = "file://${COREBASE}/meta/files/common-licenses/${LICENSE};md5
 DEPENDS += "glibc systemd"
 
 SRC_URI = "${CLO_LE_GIT}/platform/vendor/qcom-opensource/safelinux-system-cfg.git;branch=safe-services.lnx.1.0.r24-rel;protocol=${OSS_PROTO};destsuffix=vendor/qcom/opensource/safelinux-system-cfg"
-SRCREV = "683d812002541732d92e5692ff56c96f28c772fe"
+SRCREV = "4a3af7003550975cef3fd46cca5d3c80cf40b994"
 S = "${WORKDIR}/vendor/qcom/opensource/safelinux-system-cfg/bootkpi-logging"
 
 inherit pkgconfig cmake
