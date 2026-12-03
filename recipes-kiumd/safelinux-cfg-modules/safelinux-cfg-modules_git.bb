@@ -9,9 +9,7 @@ DEPENDS += "${@bb.utils.contains('PREFERRED_PROVIDER_virtual/kernel', 'linux-ark
 # Kernel 7.3 compatibility changes already exist in the source HEAD.
 SRC_URI = "\
     ${PATH_TO_REPO}/vendor/qcom/opensource/safelinux-cfg-modules/.git;protocol=${PROTO};destsuffix=vendor/qcom/opensource/safelinux-cfg-modules;usehead=1 \
-    file://0001-safelinux-cfg-modules-fix-remove-signature-for-6.18-.patch;patchdir=.. \
     file://0003-safelinux-cfg-modules-fix-thermal-cooling-api.patch;patchdir=.. \
-    file://0003-kiumd-align-drivers-with-linux-6_18-rebased.patch;patchdir=.. \
     file://0005-named-dmabuf-align-with-linux-7.x-APIs.patch;apply=no \
     file://fix-kernel71.py \
 "
