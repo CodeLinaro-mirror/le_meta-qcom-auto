@@ -1,0 +1,100 @@
+From e47cff667f7b83a1043db2d3f6c3e7fb460a1efe Mon Sep 17 00:00:00 2001
+From: Aditya Bodkhe <abodkhe@qti.qualcomm.com>
+Date: Tue, 8 Dec 2026 21:17:50 +0530
+Subject: [PATCH] refpolicy: label GVM boot mounts for firmware_load
+
+Kernels with SELinux commit 2c2b1e059792 ("selinux: add permission
+checks for loading other kinds of kernel files") check system:firmware_load
+against the label of the firmware file.  Upstream refpolicy only allows
+kernel_t to do this for lib_t (libs_load_firmware()), so the Gunyah secure
+VM loader is denied when it reads the GVM boot images from
+/firmware/vm/boot/<vm>/.  That partition carries no SELinux labels, so the
+files are unlabeled_t:
+
+  avc: denied { firmware_load } comm="qcrosvm" scontext=kernel_t
+       tcontext=unlabeled_t tclass=system
+
+Define qcrosvm_boot_t, the type the dspfirmware-mount units apply to these
+mounts with context=, and let kernel_t load firmware from it through the
+new files_load_qcrosvm_boot_firmware() interface.  The access is limited
+to this one type instead of opening firmware_load on unlabeled_t.
+
+qcrosvm_boot_t is also a filesystem_type.  The context= mount is done by
+mount_t, whose mount, unmount, remount and relabelfrom permissions are
+granted on filesystem_type.  Without it the boot-time mount fails with
+EACCES:
+
+  avc: denied { relabelfrom } comm="mount" scontext=mount_t
+       tcontext=qcrosvm_boot_t tclass=filesystem
+
+relabelto and associate are already granted to every file_type.
+
+Upstream-Status: Inappropriate [Qualcomm specific GVM boot partition type]
+
+Signed-off-by: Aditya Bodkhe <abodkhe@qti.qualcomm.com>
+---
+diff --git a/policy/modules/kernel/files.if b/policy/modules/kernel/files.if
+index 902ca2e..cf08983 100644
+--- a/policy/modules/kernel/files.if
++++ b/policy/modules/kernel/files.if
+@@ -8313,3 +8313,25 @@ interface(`files_unconfined',`
+ 
+ 	typeattribute $1 files_unconfined_type;
+ ')
++
++########################################
++## <summary>
++##	Load firmware (system firmware_load) from the Gunyah GVM boot
++##	image mounts, labeled qcrosvm_boot_t.
++## </summary>
++## <param name="domain">
++##	<summary>
++##	Domain allowed access.
++##	</summary>
++## </param>
++#
++interface(`files_load_qcrosvm_boot_firmware',`
++	gen_require(`
++		type qcrosvm_boot_t;
++		class system firmware_load;
++	')
++
++	allow $1 qcrosvm_boot_t:system firmware_load;
++	allow $1 qcrosvm_boot_t:dir search;
++	allow $1 qcrosvm_boot_t:file { getattr open read };
++')
+diff --git a/policy/modules/kernel/files.te b/policy/modules/kernel/files.te
+index 14efe62..6162e18 100644
+--- a/policy/modules/kernel/files.te
++++ b/policy/modules/kernel/files.te
+@@ -175,6 +175,15 @@ type dsp_file_t;
+ files_type(dsp_file_t)
+ files_mountpoint(dsp_file_t)
+ 
++#
++# qcrosvm_boot_t is the type for the Gunyah GVM boot images mounted at
++# /firmware/vm/boot/* (the kernel firmware loader reads them).
++#
++type qcrosvm_boot_t;
++files_type(qcrosvm_boot_t)
++files_mountpoint(qcrosvm_boot_t)
++fs_type(qcrosvm_boot_t)
++
+ #
+ # var_overlay_work_t is the type for /var overlay workdir.
+ #
+diff --git a/policy/modules/kernel/kernel.te b/policy/modules/kernel/kernel.te
+index 287b009..31182c4 100644
+--- a/policy/modules/kernel/kernel.te
++++ b/policy/modules/kernel/kernel.te
+@@ -378,6 +378,7 @@ files_exec_root_files(kernel_t)
+ files_delete_root_symlinks(kernel_t)
+ files_delete_root_chr_files(kernel_t)
+ files_list_root(kernel_t)
++files_load_qcrosvm_boot_firmware(kernel_t)
+ files_list_etc(kernel_t)
+ files_mounton_runtime_dirs(kernel_t)
+ files_getattr_etc_runtime_dirs(kernel_t)
+-- 
+2.34.1
+

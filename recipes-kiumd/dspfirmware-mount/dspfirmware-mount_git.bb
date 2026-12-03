@@ -41,7 +41,7 @@ do_install:append() {
         install -m 0777 ${S}/firmware-vm-boot-autoghgvm-mount.service -D ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvm-mount.service
 
         if ${@bb.utils.contains('DISTRO_FEATURES', 'selinux', 'true', 'false', d)}; then
-            sed -i '/^Options=/s/defaults/&,context=system_u:object_r:qcrosvm_boot_t:s0/' ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvm-mount.service
+            sed -i '/^ExecStart=\/bin\/mount/s/ro,defaults/&,context=system_u:object_r:qcrosvm_boot_t:s0/' ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvm-mount.service
         fi
     fi
 
@@ -95,7 +95,7 @@ EOF
     install -d -p ${D}/firmware/vm/boot/autoghgvmlv
     install -m 0777 ${S}/firmware-vm-boot-autoghgvmlv-mount.service ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvmlv-mount.service
     if ${@bb.utils.contains('DISTRO_FEATURES', 'selinux', 'true', 'false', d)}; then
-        sed -i '/^Options=/s/defaults/&,context=system_u:object_r:qcrosvm_boot_t:s0/' ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvmlv-mount.service
+        sed -i '/^ExecStart=\/bin\/mount/s/defaults/&,context=system_u:object_r:qcrosvm_boot_t:s0/' ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvmlv-mount.service
     fi
 }
 
@@ -117,6 +117,9 @@ do_install:append:gen5() {
     install -m 0755 ${S}/sa8797_hpass2_compute_cfg ${D}${sysconfdir}/sysconfig/sa8797_hpass2_compute_cfg
 
     install -m 0777 ${S}/sa8797_firmware-vm-boot-autoghgvm-mount.service ${D}${systemd_unitdir}/system/sa8797_firmware-vm-boot-autoghgvm-mount.service
+    if ${@bb.utils.contains('DISTRO_FEATURES', 'selinux', 'true', 'false', d)}; then
+        sed -i '/^ExecStart=\/bin\/mount/s/ro,defaults/&,context=system_u:object_r:qcrosvm_boot_t:s0/' ${D}${systemd_unitdir}/system/sa8797_firmware-vm-boot-autoghgvm-mount.service
+    fi
     sed -i 's|^WantedBy=multi-user.target|WantedBy=multi-gvm.target\nWantedBy=single-lv-gvm.target|' ${D}${systemd_unitdir}/system/firmware-vm-boot-autoghgvmlv-mount.service
 }
 
