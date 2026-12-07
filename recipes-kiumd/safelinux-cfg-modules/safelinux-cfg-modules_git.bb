@@ -5,6 +5,8 @@ LICENSE = "GPL-2.0-only"
 LIC_FILES_CHKSUM = "file://${COREBASE}/meta/files/common-licenses/${LICENSE};md5=801f80980d171dd6425610833a22dbe6"
 
 DEPENDS += "${@bb.utils.contains('PREFERRED_PROVIDER_virtual/kernel', 'linux-ark', 'safelinux-sec-modules', '', d)}"
+# kiumd_common.c calls hab_mem_is_hab_dmabuf()/hab_mem_get_pages(), exported by msm_hab.ko
+DEPENDS += "msmhab"
 
 # Kernel 7.3 compatibility changes already exist in the source HEAD.
 SRC_URI = "\
@@ -32,7 +34,13 @@ inherit qti-techpack
 
 EXTRA_OEMAKE += "CONFIG_PROFILER=y"
 TECHPACK_MAKE_ARGS:append = " KCFLAGS='-Wno-error'"
-TECHPACK_MAKE_ARGS = "${@bb.utils.contains('PREFERRED_PROVIDER_virtual/kernel', 'linux-ark', 'KBUILD_EXTRA_SYMBOLS=${STAGING_INCDIR}/safelinux-sec-modules/Module.symvers', '', d)}"
+# msmhab's Module.symvers is always needed (hab_mem_is_hab_dmabuf/hab_mem_get_pages);
+# safelinux-sec-modules' is additionally needed only for the linux-ark provider. Both
+# paths must land in a single, space-joined, quoted KBUILD_EXTRA_SYMBOLS value - make
+# splits an unquoted space-separated value into multiple words on its own, but the
+# *shell* invoking make would otherwise split it into two separate "VAR=val" arguments
+# first (only the first of which make would see as this assignment).
+TECHPACK_MAKE_ARGS = "KBUILD_EXTRA_SYMBOLS=\"${STAGING_INCDIR}/msmhab/Module.symvers${@bb.utils.contains('PREFERRED_PROVIDER_virtual/kernel', 'linux-ark', ' ${STAGING_INCDIR}/safelinux-sec-modules/Module.symvers', '', d)}\""
 # Kbuild gates qcom_secure_buffer/mem_buf/qcom_dma_heaps behind QLI2_SECURE_DMABUF=1;
 # without this they're silently skipped even though TECHPACK_MODULES/RPROVIDES list them.
 TECHPACK_MAKE_ARGS:append = " QLI2_SECURE_DMABUF=1"
