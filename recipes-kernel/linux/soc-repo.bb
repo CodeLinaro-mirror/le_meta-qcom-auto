@@ -75,6 +75,12 @@ do_compile() {
         CONFIG_VARS=$(grep -E '^CONFIG_.*=[ym]$' ${DEFCONFIG_FILE} | \
                      sed 's/=y/=m/' | \
                      tr '\n' ' ')
+
+        # "# CONFIG_FOO is not set" -> CONFIG_FOO= so a module disabled in
+        # the defconfig is not built even if the kernel's auto.conf sets it.
+        NOTSET_VARS=$(sed -n 's/^# \(CONFIG_[^ ]*\) is not set$/\1=/p' ${DEFCONFIG_FILE} | \
+                      tr '\n' ' ')
+        CONFIG_VARS="${CONFIG_VARS} ${NOTSET_VARS}"
     else
         bbwarn "soc-repo_defconfig not found at ${DEFCONFIG_FILE}"
     fi
@@ -85,13 +91,20 @@ do_compile() {
     # honored, so DEFCONFIG_CFLAGS must be passed through KCFLAGS or the
     # CONFIG_* defines (e.g. CONFIG_VIRTIO_MMIO_POLL_RESET) are silently
     # dropped from the actual compile command.
+    # NOSTDINC_FLAGS puts soc-modules' own include/ ahead of the kernel
+    # headers (KCFLAGS -I paths come after LINUXINCLUDE), so OOT variants of
+    # headers like linux/adreno-smmu-priv.h are picked up. Setting it on the
+    # command line drops the top-level -nostdinc, so pass that explicitly.
+    # Which modules get built is selected by the obj-$(CONFIG_*) lines in
+    # soc-modules' Makefiles, i.e. by soc-repo_defconfig.
     oe_runmake -C ${STAGING_KERNEL_BUILDDIR} \
         M=${S} \
         ARCH=${ARCH} \
         CROSS_COMPILE=${TARGET_PREFIX} \
         ${CONFIG_VARS} \
+        NOSTDINC_FLAGS="-I${S}/include -I${STAGING_KERNEL_DIR} -nostdinc" \
         KCFLAGS="-I${STAGING_KERNEL_DIR} ${DEFCONFIG_CFLAGS} -Wno-error=implicit-fallthrough -Wno-error=unused-variable -Wno-error=format -Wno-error=incompatible-pointer-types" \
-        drivers/virtio/virtio_mmio.ko
+        modules
 }
 
 KERNEL_MODULE_PACKAGE_PREFIX = "soc-repo-"

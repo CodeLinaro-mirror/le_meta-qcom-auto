@@ -47,3 +47,9 @@ RDEPENDS:${PN}:append:qclinux-gvm-gen5 = " \
     kernel-module-qcom-wdt-core \
     kernel-module-qcom-soc-wdt \
 "
+
+RDEPENDS:${PN}:append:gvm-omnix = " \
+    soc-repo-kernel-module-arm-smmu \
+    soc-repo-kernel-module-iommu-logger \
+    soc-repo-kernel-module-qcom-iommu-util \
+"

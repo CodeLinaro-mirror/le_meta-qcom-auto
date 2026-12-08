@@ -27,7 +27,7 @@ TECHPACK_DTBOS = "sa8797p-gunyah-vm-lv-qam-overlay.dtbo"
 do_configure() {
     soc_modules_dir=$(dirname ${S})
     if [ -d ${soc_modules_dir}/include ]; then
-        cp -rf ${soc_modules_dir}/include/* ${STAGING_KERNEL_DIR}/include/
+        cp -rn ${soc_modules_dir}/include/* ${STAGING_KERNEL_DIR}/include/
     fi
 }
 
