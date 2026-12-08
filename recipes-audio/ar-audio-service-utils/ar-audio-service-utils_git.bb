@@ -20,6 +20,7 @@ inherit cmake pkgconfig
 CFLAGS += "\
    -I${STAGING_INCDIR}/ \
    -I${STAGING_INCDIR}/uapi \
+   -I${STAGING_INCDIR}/spf \
    -I${STAGING_INCDIR}/${PREFERRED_PROVIDER_virtual/kernel} \
    -I${STAGING_INCDIR}/agm/plugins/tinyalsa/test \
 "
