@@ -102,7 +102,7 @@ do_compile() {
         ARCH=${ARCH} \
         CROSS_COMPILE=${TARGET_PREFIX} \
         ${CONFIG_VARS} \
-        NOSTDINC_FLAGS="-I${S}/include -I${STAGING_KERNEL_DIR} -nostdinc" \
+        NOSTDINC_FLAGS="-I${S}/include -I${S}/arch/arm64/include -I${STAGING_KERNEL_DIR} -nostdinc" \
         KCFLAGS="-I${STAGING_KERNEL_DIR} ${DEFCONFIG_CFLAGS} -Wno-error=implicit-fallthrough -Wno-error=unused-variable -Wno-error=format -Wno-error=incompatible-pointer-types" \
         modules
 }
