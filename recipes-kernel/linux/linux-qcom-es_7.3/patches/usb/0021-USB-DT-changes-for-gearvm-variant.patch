@@ -1,0 +1,192 @@
+From cf381015ab85d49ae5fd9cc944e1d10b56843177 Mon Sep 17 00:00:00 2001
+From: Shazad Hussain <shazad.hussain@oss.qualcomm.com>
+Date: Tue, 24 Nov 2026 12:32:20 +0530
+Subject: [PATCH 21/21] USB DT changes for gearvm variant
+
+Signed-off-by: Shazad Hussain <shazad.hussain@oss.qualcomm.com>
+---
+ arch/arm64/boot/dts/qcom/nord-gearvm.dtsi | 134 ++++++++++++++++++++++
+ arch/arm64/boot/dts/qcom/nord-ride.dts    |  21 ++++
+ 2 files changed, 155 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
+index 5514f9a6f49f..a7f67fb21421 100644
+--- a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
++++ b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
+@@ -3,6 +3,8 @@
+  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  */
+ 
++#include <dt-bindings/phy/phy-qcom-qmp.h>
++
+ #include "nord.dtsi"
+ 
+ &firmware {
+@@ -2846,3 +2848,135 @@ &ufs_mem_hc {
+ 		     "qcom,sa8255p-ufshc";
+ 	power-domains = <&scmi3_pd 0>;
+ };
++
++&soc {
++	usb_2_eusbphy: phy@88e0000 {
++		compatible = "qcom,sa8797p-snps-eusb2-phy-fw-managed";
++		reg = <0x0 0x088e0000 0x0 0x154>;
++		#phy-cells = <0>;
++
++		power-domains = <&scmi14_pd 0>, <&scmi14_pd 1>;
++		power-domain-names = "transfer", "core";
++
++		status = "disabled";
++	};
++
++	usb_0_qmpphy: phy@88e1000 {
++		compatible = "qcom,sa8797p-qmp-usb3-dp-phy-fw-managed";
++		reg = <0x0 0x088e1000 0x0 0x3000>;
++		#phy-cells = <1>;
++
++		power-domains = <&scmi12_pd 2>, <&scmi12_pd 3>;
++		power-domain-names = "transfer", "core";
++
++		status = "disabled";
++	};
++
++	usb_1_qmpphy: phy@88e4000 {
++		compatible = "qcom,sa8797p-qmp-usb3-dp-phy-fw-managed";
++		reg = <0x0 0x088e4000 0x0 0x3000>;
++		#phy-cells = <1>;
++
++		power-domains = <&scmi13_pd 2>, <&scmi13_pd 3>;
++		power-domain-names = "transfer", "core";
++
++		status = "disabled";
++	};
++
++	usb_0_eusbphy: phy@88ea000 {
++		compatible = "qcom,sa8797p-snps-eusb2-phy-fw-managed";
++		reg = <0x0 0x088ea000 0x0 0x154>;
++		#phy-cells = <0>;
++
++		power-domains = <&scmi12_pd 0>, <&scmi12_pd 1>;
++		power-domain-names = "transfer", "core";
++
++		qcom,enable-eud;
++
++		status = "disabled";
++	};
++
++	usb_1_eusbphy: phy@88eb000 {
++		compatible = "qcom,sa8797p-snps-eusb2-phy-fw-managed";
++		reg = <0x0 0x088eb000 0x0 0x154>;
++		#phy-cells = <0>;
++
++		power-domains = <&scmi13_pd 0>, <&scmi13_pd 1>;
++		power-domain-names = "transfer", "core";
++
++		status = "disabled";
++	};
++
++	dwc3_mem_region2: dwc3_mem_region2 {
++		iommu-addresses = <&usb_2 0x0 0x0 0x0 0x90000000>,
++				   <&usb_2 0x0 0xf0000000 0xffffffff 0x10000000>;
++	};
++
++	dwc3_mem_region1: dwc3_mem_region1 {
++		iommu-addresses = <&usb_1 0x0 0x0 0x0 0x90000000>,
++				   <&usb_1 0x0 0xf0000000 0xffffffff 0x10000000>;
++	};
++
++	dwc3_mem_region0: dwc3_mem_region0 {
++		iommu-addresses = <&usb_0 0x0 0x0 0x0 0x90000000>,
++				   <&usb_0 0x0 0xf0000000 0xffffffff 0x10000000>;
++	};
++};
++
++&usb_2 {
++	compatible = "qcom,sa8797p-dwc3", "qcom,snps-dwc3";
++
++	/delete-property/ interrupts-extended;
++	/delete-property/ interrupt-names;
++	/delete-property/ qcom,select-utmi-as-pipe-clk;
++	interrupts = <GIC_SPI 910 IRQ_TYPE_LEVEL_HIGH>;
++
++	power-domains = <&scmi2_pd 0>, <&scmi2_pd 1>;
++	power-domain-names = "transfer", "core";
++
++	memory-region = <&dwc3_mem_region2>;
++
++	phys = <&usb_2_eusbphy>;
++	phy-names = "usb2-phy";
++	maximum-speed = "high-speed";
++	dr_mode = "otg";
++	snps,usb2-lpm-disable;
++};
++
++&usb_1 {
++	compatible = "qcom,sa8797p-dwc3", "qcom,snps-dwc3";
++
++	/delete-property/ interrupts-extended;
++	/delete-property/ interrupt-names;
++	interrupts = <GIC_SPI 917 IRQ_TYPE_LEVEL_HIGH>;
++
++	power-domains = <&scmi1_pd 0>, <&scmi1_pd 1>;
++	power-domain-names = "transfer", "core";
++
++	memory-region = <&dwc3_mem_region1>;
++
++	phys = <&usb_1_eusbphy>, <&usb_1_qmpphy QMP_USB43DP_USB3_PHY>;
++	phy-names = "usb2-phy", "usb3-phy";
++	maximum-speed = "super-speed-plus";
++	dr_mode = "otg";
++	snps,usb2-lpm-disable;
++};
++
++&usb_0 {
++	compatible = "qcom,sa8797p-dwc3", "qcom,snps-dwc3";
++
++	/delete-property/ interrupts-extended;
++	/delete-property/ interrupt-names;
++	interrupts = <GIC_SPI 133 IRQ_TYPE_LEVEL_HIGH>;
++
++	power-domains = <&scmi0_pd 0>, <&scmi0_pd 1>;
++	power-domain-names = "transfer", "core";
++
++	memory-region = <&dwc3_mem_region0>;
++
++	phys = <&usb_0_eusbphy>, <&usb_0_qmpphy QMP_USB43DP_USB3_PHY>;
++	phy-names = "usb2-phy", "usb3-phy";
++	maximum-speed = "super-speed-plus";
++	dr_mode = "otg";
++	snps,usb2-lpm-disable;
++};
+diff --git a/arch/arm64/boot/dts/qcom/nord-ride.dts b/arch/arm64/boot/dts/qcom/nord-ride.dts
+index 1af4117d24d7..01e38601fd42 100644
+--- a/arch/arm64/boot/dts/qcom/nord-ride.dts
++++ b/arch/arm64/boot/dts/qcom/nord-ride.dts
+@@ -252,3 +252,24 @@ &uart15 {
+ &ufs_mem_hc {
+ 	status = "okay";
+ };
++
++&scmi0 {
++	status = "okay";
++};
++
++&scmi12 {
++	status = "okay";
++};
++
++&usb_0_eusbphy {
++	status = "okay";
++};
++
++&usb_0_qmpphy {
++	status = "okay";
++};
++
++&usb_0 {
++	dr_mode = "peripheral";
++	status = "okay";
++};
+-- 
+2.34.1
+

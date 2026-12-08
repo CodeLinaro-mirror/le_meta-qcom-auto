@@ -1,0 +1,57 @@
+From 57f5155fc9fb3e60748a9e248dcd61cf4f4ede4e Mon Sep 17 00:00:00 2001
+From: Bartosz Golaszewski <bartosz.golaszewski@oss.qualcomm.com>
+Date: Tue, 28 Jul 2026 22:01:26 +0200
+Subject: [PATCH 03/21] FROMLIST: usb: dwc3: qcom: enable clocks before cycling
+ the block reset
+
+The clock-domain synchronizers inside the Nord USB tiles require their
+clocks to be running for a block reset release to propagate. With the
+current ordering the reset is deasserted while the clocks are still
+disabled and the controller register interface comes up unresponsive.
+
+Enable the clocks first. This is harmless on platforms that already
+work, since the reset is cycled anyway.
+
+Signed-off-by: Bartosz Golaszewski <bartosz.golaszewski@oss.qualcomm.com>
+---
+ drivers/usb/dwc3/dwc3-qcom.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index e9f815bbca99..728680ff14cf 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -825,10 +825,14 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 		return dev_err_probe(dev, ret, "failed to get clocks\n");
+ 	qcom->num_clocks = ret;
+ 
++	ret = clk_bulk_prepare_enable(qcom->num_clocks, qcom->clks);
++	if (ret < 0)
++		return ret;
++
+ 	ret = reset_control_assert(qcom->resets);
+ 	if (ret) {
+ 		dev_err(&pdev->dev, "failed to assert resets, err=%d\n", ret);
+-		return ret;
++		goto clk_disable;
+ 	}
+ 
+ 	usleep_range(10, 1000);
+@@ -836,13 +840,9 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 	ret = reset_control_deassert(qcom->resets);
+ 	if (ret) {
+ 		dev_err(&pdev->dev, "failed to deassert resets, err=%d\n", ret);
+-		return ret;
++		goto clk_disable;
+ 	}
+ 
+-	ret = clk_bulk_prepare_enable(qcom->num_clocks, qcom->clks);
+-	if (ret < 0)
+-		return ret;
+-
+ 	r = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+ 	if (!r) {
+ 		ret = -EINVAL;
+-- 
+2.34.1
+

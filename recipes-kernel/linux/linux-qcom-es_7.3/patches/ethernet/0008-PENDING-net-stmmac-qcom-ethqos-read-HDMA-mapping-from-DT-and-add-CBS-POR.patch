@@ -1,0 +1,433 @@
+From 5722071720b9d89878855d0463bbe2ca846c646a Mon Sep 17 00:00:00 2001
+From: Jichao <jichzhu@qti.qualcomm.com>
+Date: Thu, 5 Nov 2026 13:17:40 +0800
+Subject: [PATCH] PENDING: net: stmmac: qcom-ethqos: read HDMA mapping from DT
+ and add CBS/POR
+
+The Nord (SA8797) automotive DTs describe the HDMA channel to traffic
+class mapping, the queue count and the AXI settings; the tables built
+into the driver are only the defaults for platforms that do not.
+
+- Parse qcom,{tx,rx}-{vdma,pdma}-map from DT per direction and fall back
+  to the match data defaults when a property is absent. Existing DTs
+  without the properties keep using the shared default maps.
+- Resolve the CBS VDMA channel to its TX queues and TC on DW25GMAC so
+  tc_setup_cbs() programs every queue mapped to the same TC.
+- Raise MTL_MAX_{RX,TX}_QUEUES and STMMAC_CH_MAX to 12 for the 10 queue
+  and 12 channel configuration.
+- Add snps,kbbe (ONEKBBE) AXI burst boundary support.
+- Add the missing SDCC DDR_CONFIG, DLL_CONFIG2 and USR_CTL values to the
+  Nord POR table.
+
+---
+ .../net/ethernet/stmicro/stmmac/dw25gmac.c    |  12 +-
+ .../stmicro/stmmac/dwmac-qcom-ethqos.c        | 138 ++++++++++++++++++
+ .../net/ethernet/stmicro/stmmac/dwxgmac2.h    |   1 +
+ .../ethernet/stmicro/stmmac/dwxgmac2_dma.c    |   3 +
+ .../ethernet/stmicro/stmmac/stmmac_platform.c |   1 +
+ .../net/ethernet/stmicro/stmmac/stmmac_tc.c   |  89 ++++++-----
+ include/linux/stmmac.h                        |  14 +-
+ 7 files changed, 216 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dw25gmac.c b/drivers/net/ethernet/stmicro/stmmac/dw25gmac.c
+index 27443f7fa827..0a139a7ac7c2 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dw25gmac.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dw25gmac.c
+@@ -120,8 +120,10 @@ dw25gmac_dma_map_tx_chan(struct stmmac_priv *priv, void __iomem *ioaddr,
+ 	u32 pdma_tc, vdma_tc;
+ 	u32 value;
+ 
+-	pdma_tc = dw25gmac_tc(dma_cfg, dma_cfg->pdma_tc_map, chan);
+-	vdma_tc = dw25gmac_tc(dma_cfg, dma_cfg->vdma_tc_map, chan);
++	pdma_tc = dw25gmac_tc(dma_cfg,
++			   dma_cfg->tx_pdma_tc_map ?: dma_cfg->pdma_tc_map, chan);
++	vdma_tc = dw25gmac_tc(dma_cfg,
++			   dma_cfg->tx_vdma_tc_map ?: dma_cfg->vdma_tc_map, chan);
+ 
+ 	value = rd_dma_ch_ind(ioaddr, MODE_TXEXTCFG, chan);
+ 	value = u32_replace_bits(value, pdma_tc, XXVGMAC_TP2TCMP);
+@@ -142,8 +144,10 @@ dw25gmac_dma_map_rx_chan(struct stmmac_priv *priv, void __iomem *ioaddr,
+ 	u32 pdma_tc, vdma_tc;
+ 	u32 value;
+ 
+-	pdma_tc = dw25gmac_tc(dma_cfg, dma_cfg->pdma_tc_map, chan);
+-	vdma_tc = dw25gmac_tc(dma_cfg, dma_cfg->vdma_tc_map, chan);
++	pdma_tc = dw25gmac_tc(dma_cfg,
++			   dma_cfg->rx_pdma_tc_map ?: dma_cfg->pdma_tc_map, chan);
++	vdma_tc = dw25gmac_tc(dma_cfg,
++			   dma_cfg->rx_vdma_tc_map ?: dma_cfg->vdma_tc_map, chan);
+ 
+ 	value = rd_dma_ch_ind(ioaddr, MODE_RXEXTCFG, chan);
+ 	value = u32_replace_bits(value, pdma_tc, XXVGMAC_RP2TCMP);
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
+index aa9732245575..02a0699d9879 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
+@@ -1112,6 +1112,132 @@ static void ethqos_ptp_clk_freq_config(struct stmmac_priv *priv)
+ 	netdev_dbg(priv->dev, "PTP rate %lu\n", plat_dat->clk_ptp_rate);
+ }
+ 
++static u32 qcom_ethqos_dma_tc(const struct stmmac_dma_cfg *dma_cfg,
++			      const u8 *map, u32 chan)
++{
++	if (map && chan < dma_cfg->dma_map_size)
++		return map[chan];
++
++	return chan < 8 ? chan : chan - 7;
++}
++
++static void qcom_ethqos_get_queue_and_tc_from_vdma(struct stmmac_priv *priv,
++						   u32 vdma_ch,
++						   unsigned long *queue_mask,
++						   u32 *tc)
++{
++	const struct stmmac_dma_cfg *dma_cfg = priv->plat->dma_cfg;
++	u32 tx_queues_cnt = priv->plat->tx_queues_to_use;
++	u32 i;
++
++	*queue_mask = 0;
++
++	if (vdma_ch >= MTL_MAX_TX_QUEUES) {
++		netdev_err(priv->dev, "VDMA channel %u out of range\n", vdma_ch);
++		return;
++	}
++
++	/* Look up the TC this VDMA channel is mapped to */
++	*tc = qcom_ethqos_dma_tc(dma_cfg,
++				 dma_cfg->tx_vdma_tc_map ?: dma_cfg->vdma_tc_map,
++				 vdma_ch);
++
++	/* A TC can map to multiple PDMA channels (1:many). PDMA channels and
++	 * TX queues have a 1:1 correspondence, so every PDMA channel mapped to
++	 * the same TC is set as a bit in queue_mask.
++	 */
++	for (i = 0; i < tx_queues_cnt; i++) {
++		if (qcom_ethqos_dma_tc(dma_cfg,
++				       dma_cfg->tx_pdma_tc_map ?: dma_cfg->pdma_tc_map,
++				       i) == *tc)
++			*queue_mask |= BIT(i);
++	}
++
++	if (!*queue_mask)
++		netdev_warn(priv->dev, "No PDMA channel found for VDMA %u (TC %u)\n",
++			    vdma_ch, *tc);
++}
++
++static int qcom_ethqos_read_dma_map(struct device *dev, const char *prop,
++				    const u8 *def, u32 def_size, u8 **out)
++{
++	u32 val[STMMAC_CH_MAX];
++	u8 *map;
++	int cnt, i;
++
++	map = devm_kcalloc(dev, STMMAC_CH_MAX, sizeof(*map), GFP_KERNEL);
++	if (!map)
++		return -ENOMEM;
++
++	cnt = of_property_read_variable_u32_array(dev->of_node, prop, val, 1,
++						  STMMAC_CH_MAX);
++	if (cnt < 0 && cnt != -EINVAL)
++		return dev_err_probe(dev, cnt, "Invalid %s\n", prop);
++	if (cnt < 0)
++		cnt = 0;
++
++	/* DT value if present, else the match data default, else 1:1 */
++	for (i = 0; i < STMMAC_CH_MAX; i++) {
++		if (i < cnt)
++			map[i] = val[i];
++		else if (!cnt && def && i < def_size)
++			map[i] = def[i];
++		else
++			map[i] = i < 8 ? i : i - 7;
++
++		if (map[i] > 7)
++			return dev_err_probe(dev, -EINVAL,
++					     "Invalid %s entry %d\n", prop, i);
++	}
++
++	*out = map;
++
++	return 0;
++}
++
++/* Automotive DTs describe the HDMA channel to traffic class mapping per
++ * direction; fall back to the match data defaults when they do not.
++ */
++static int qcom_ethqos_parse_dma_maps(struct device *dev,
++				      struct stmmac_dma_cfg *dma_cfg,
++				      const struct ethqos_emac_driver_data *data)
++{
++	struct device_node *np = dev->of_node;
++	u8 *tx_v, *rx_v, *tx_p, *rx_p;
++	int ret;
++
++	if (!of_property_present(np, "qcom,tx-vdma-map") &&
++	    !of_property_present(np, "qcom,rx-vdma-map") &&
++	    !of_property_present(np, "qcom,tx-pdma-map") &&
++	    !of_property_present(np, "qcom,rx-pdma-map"))
++		return 0;
++
++	ret = qcom_ethqos_read_dma_map(dev, "qcom,tx-vdma-map", data->vdma_tc_map,
++				       data->dma_map_size, &tx_v);
++	if (ret)
++		return ret;
++	ret = qcom_ethqos_read_dma_map(dev, "qcom,rx-vdma-map", data->vdma_tc_map,
++				       data->dma_map_size, &rx_v);
++	if (ret)
++		return ret;
++	ret = qcom_ethqos_read_dma_map(dev, "qcom,tx-pdma-map", data->pdma_tc_map,
++				       data->dma_map_size, &tx_p);
++	if (ret)
++		return ret;
++	ret = qcom_ethqos_read_dma_map(dev, "qcom,rx-pdma-map", data->pdma_tc_map,
++				       data->dma_map_size, &rx_p);
++	if (ret)
++		return ret;
++
++	dma_cfg->tx_vdma_tc_map = tx_v;
++	dma_cfg->rx_vdma_tc_map = rx_v;
++	dma_cfg->tx_pdma_tc_map = tx_p;
++	dma_cfg->rx_pdma_tc_map = rx_p;
++	dma_cfg->dma_map_size = STMMAC_CH_MAX;
++
++	return 0;
++}
++
+ static void qcom_ethqos_noc_opp_cleanup(void *dev)
+ {
+ 	dev_pm_opp_set_rate(dev, 0);
+@@ -1289,6 +1415,15 @@ static int qcom_ethqos_probe(struct platform_device *pdev)
+ 	plat_dat->dma_cfg->vdma_tc_map = data->vdma_tc_map;
+ 	plat_dat->dma_cfg->pdma_tc_map = data->pdma_tc_map;
+ 	plat_dat->dma_cfg->dma_map_size = data->dma_map_size;
++
++	ret = qcom_ethqos_parse_dma_maps(dev, plat_dat->dma_cfg, data);
++	if (ret)
++		return ret;
++
++	if (data->core_type == DWMAC_CORE_25GMAC)
++		plat_dat->get_queue_and_tc_from_vdma =
++			qcom_ethqos_get_queue_and_tc_from_vdma;
++
+ 	ethqos->rgmii_por = data->rgmii_por;
+ 	ethqos->num_rgmii_por = data->num_rgmii_por;
+ 	ethqos->rgmii_config_loopback_en = data->rgmii_config_loopback_en;
+@@ -1411,6 +1546,9 @@ static const struct ethqos_emac_por emac_nord_por[] = {
+ 	{ .offset = SDCC_HC_REG_DLL_CONFIG,   .value = 0x2004642C },
+ 	{ .offset = RGMII_IO_MACRO_CONFIG2,   .value = 0x00222060 },
+ 	{ .offset = RGMII_IO_MACRO_SCRATCH_2, .value = 0x4c },
++	{ .offset = SDCC_HC_REG_DDR_CONFIG,   .value = 0x80040800 },
++	{ .offset = SDCC_HC_REG_DLL_CONFIG2,  .value = 0x00200000 },
++	{ .offset = SDCC_USR_CTL,             .value = 0x00010800 },
+ };
+ 
+ static const struct ethqos_emac_driver_data emac_nord_data = {
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
+index 091c1e010f8c..4e4f2a13f979 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
+@@ -360,6 +360,7 @@ xgmac_mtl_chanx_base_addr(const struct dwxgmac_addrs *addrs, u32 x)
+ #define XGMAC_LPI_XIT_PKT		BIT(14)
+ #define XGMAC_AAL			DMA_AXI_AAL
+ #define XGMAC_EAME			BIT(11)
++#define XGMAC_ONEKBBE			BIT(13)
+ /* XGMAC_BLEN* are now defined as DMA_AXI_BLEN* in common.h */
+ #define XGMAC_UNDEF			BIT(0)
+ #define XGMAC_TX_EDMA_CTRL		0x00003040
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
+index 9d4343363252..272538455aac 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
+@@ -104,6 +104,9 @@ static void dwxgmac2_dma_axi(void __iomem *ioaddr, struct stmmac_axi *axi)
+ 	value = u32_replace_bits(value, axi->axi_wr_osr_lmt, XGMAC_WR_OSR_LMT);
+ 	value = u32_replace_bits(value, axi->axi_rd_osr_lmt, XGMAC_RD_OSR_LMT);
+ 
++	if (axi->axi_kbbe)
++		value |= XGMAC_ONEKBBE;
++
+ 	if (!axi->axi_fb)
+ 		value |= XGMAC_UNDEF;
+ 
+diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_platform.c b/drivers/net/ethernet/stmicro/stmmac/stmmac_platform.c
+index 6128ed1bd521..23e3a82de537 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/stmmac_platform.c
++++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_platform.c
+@@ -110,6 +110,7 @@ static struct stmmac_axi *stmmac_axi_setup(struct platform_device *pdev)
+ 	axi->axi_lpi_en = of_property_read_bool(np, "snps,lpi_en");
+ 	axi->axi_xit_frm = of_property_read_bool(np, "snps,xit_frm");
+ 	axi->axi_fb = of_property_read_bool(np, "snps,fb");
++	axi->axi_kbbe = of_property_read_bool(np, "snps,kbbe");
+ 
+ 	if (of_property_read_u32(np, "snps,wr_osr_lmt", &axi->axi_wr_osr_lmt))
+ 		axi->axi_wr_osr_lmt = 1;
+diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_tc.c b/drivers/net/ethernet/stmicro/stmmac/stmmac_tc.c
+index 42a00446e9b4..5a16373a9897 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/stmmac_tc.c
++++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_tc.c
+@@ -335,7 +335,11 @@ static int tc_setup_cbs(struct stmmac_priv *priv,
+ 	u32 tx_queues_count = priv->plat->tx_queues_to_use;
+ 	s64 port_transmit_rate_kbps;
+ 	u32 queue = qopt->queue;
++	unsigned long queue_mask = BIT(queue);
++	bool hdma = priv->plat->core_type == DWMAC_CORE_25GMAC &&
++		    priv->plat->get_queue_and_tc_from_vdma;
+ 	u32 mode_to_use;
++	u32 tc = queue;
+ 	u64 value;
+ 	u32 ptr;
+ 	int ret;
+@@ -346,6 +350,17 @@ static int tc_setup_cbs(struct stmmac_priv *priv,
+ 	if (!priv->dma_cap.av)
+ 		return -EOPNOTSUPP;
+ 
++	/* With HDMA, the queue number from userspace identifies a VDMA channel,
++	 * not a physical queue. Resolve it to the corresponding hardware queue
++	 * mask and TC before applying the CBS configuration.
++	 */
++	if (hdma) {
++		priv->plat->get_queue_and_tc_from_vdma(priv, queue, &queue_mask,
++						       &tc);
++		if (!queue_mask)
++			return -EINVAL;
++	}
++
+ 	port_transmit_rate_kbps = qopt->idleslope - qopt->sendslope;
+ 
+ 	if (qopt->enable) {
+@@ -372,48 +387,52 @@ static int tc_setup_cbs(struct stmmac_priv *priv,
+ 		ptr = 0;
+ 	}
+ 
+-	mode_to_use = priv->plat->tx_queues_cfg[queue].mode_to_use;
+-	if (mode_to_use == MTL_QUEUE_DCB && qopt->enable) {
+-		ret = stmmac_dma_qmode(priv, priv->ioaddr, queue, MTL_QUEUE_AVB);
+-		if (ret)
+-			return ret;
+-
+-		priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_AVB;
+-	} else if (!qopt->enable) {
+-		ret = stmmac_dma_qmode(priv, priv->ioaddr, queue,
+-				       MTL_QUEUE_DCB);
+-		if (ret)
+-			return ret;
++	for_each_set_bit(queue, &queue_mask, tx_queues_count) {
++		mode_to_use = priv->plat->tx_queues_cfg[queue].mode_to_use;
++		if (mode_to_use == MTL_QUEUE_DCB && qopt->enable) {
++			ret = stmmac_dma_qmode(priv, priv->ioaddr, queue, MTL_QUEUE_AVB);
++			if (ret)
++				return ret;
++
++			priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_AVB;
++		} else if (!qopt->enable) {
++			ret = stmmac_dma_qmode(priv, priv->ioaddr, queue,
++					       MTL_QUEUE_DCB);
++			if (ret)
++				return ret;
++
++			priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_DCB;
++			continue;
++		}
+ 
+-		priv->plat->tx_queues_cfg[queue].mode_to_use = MTL_QUEUE_DCB;
+-		return 0;
+-	}
++		/* Final adjustments for HW */
++		value = div_s64(qopt->idleslope * 1024ll * ptr, port_transmit_rate_kbps);
++		priv->plat->tx_queues_cfg[queue].idle_slope = value & GENMASK(31, 0);
+ 
+-	/* Final adjustments for HW */
+-	value = div_s64(qopt->idleslope * 1024ll * ptr, port_transmit_rate_kbps);
+-	priv->plat->tx_queues_cfg[queue].idle_slope = value & GENMASK(31, 0);
++		value = div_s64(-qopt->sendslope * 1024ll * ptr, port_transmit_rate_kbps);
++		priv->plat->tx_queues_cfg[queue].send_slope = value & GENMASK(31, 0);
+ 
+-	value = div_s64(-qopt->sendslope * 1024ll * ptr, port_transmit_rate_kbps);
+-	priv->plat->tx_queues_cfg[queue].send_slope = value & GENMASK(31, 0);
++		value = qopt->hicredit * 1024ll * 8;
++		priv->plat->tx_queues_cfg[queue].high_credit = value & GENMASK(31, 0);
+ 
+-	value = qopt->hicredit * 1024ll * 8;
+-	priv->plat->tx_queues_cfg[queue].high_credit = value & GENMASK(31, 0);
++		value = qopt->locredit * 1024ll * 8;
++		priv->plat->tx_queues_cfg[queue].low_credit = value & GENMASK(31, 0);
+ 
+-	value = qopt->locredit * 1024ll * 8;
+-	priv->plat->tx_queues_cfg[queue].low_credit = value & GENMASK(31, 0);
++		ret = stmmac_config_cbs(priv, priv->hw,
++					priv->plat->tx_queues_cfg[queue].send_slope,
++					priv->plat->tx_queues_cfg[queue].idle_slope,
++					priv->plat->tx_queues_cfg[queue].high_credit,
++					priv->plat->tx_queues_cfg[queue].low_credit,
++					hdma ? tc : queue);
++		if (ret)
++			return ret;
+ 
+-	ret = stmmac_config_cbs(priv, priv->hw,
+-				priv->plat->tx_queues_cfg[queue].send_slope,
+-				priv->plat->tx_queues_cfg[queue].idle_slope,
+-				priv->plat->tx_queues_cfg[queue].high_credit,
+-				priv->plat->tx_queues_cfg[queue].low_credit,
+-				queue);
+-	if (ret)
+-		return ret;
++		dev_info(priv->device, "CBS %s %d: send %d, idle %d, hi %d, lo %d\n",
++			 hdma ? "TC" : "queue", hdma ? tc : queue,
++			 qopt->sendslope, qopt->idleslope,
++			 qopt->hicredit, qopt->locredit);
++	}
+ 
+-	dev_info(priv->device, "CBS queue %d: send %d, idle %d, hi %d, lo %d\n",
+-			queue, qopt->sendslope, qopt->idleslope,
+-			qopt->hicredit, qopt->locredit);
+ 	return 0;
+ }
+ 
+diff --git a/include/linux/stmmac.h b/include/linux/stmmac.h
+index 8fe2cdc8af00..db36aa7ae173 100644
+--- a/include/linux/stmmac.h
++++ b/include/linux/stmmac.h
+@@ -15,9 +15,9 @@
+ #include <linux/platform_device.h>
+ #include <linux/phylink.h>
+ 
+-#define MTL_MAX_RX_QUEUES	8
+-#define MTL_MAX_TX_QUEUES	8
+-#define STMMAC_CH_MAX		8
++#define MTL_MAX_RX_QUEUES	12
++#define MTL_MAX_TX_QUEUES	12
++#define STMMAC_CH_MAX		12
+ 
+ #define STMMAC_RX_COE_NONE	0
+ #define STMMAC_RX_COE_TYPE1	1
+@@ -128,6 +128,11 @@ struct stmmac_dma_cfg {
+ 	const u8 *vdma_tc_map;
+ 	const u8 *pdma_tc_map;
+ 	u32 dma_map_size;
++	/* Optional per-direction maps; when NULL the shared maps above are used */
++	const u8 *tx_vdma_tc_map;
++	const u8 *rx_vdma_tc_map;
++	const u8 *tx_pdma_tc_map;
++	const u8 *rx_pdma_tc_map;
+ };
+ 
+ #define AXI_BLEN	7
+@@ -138,6 +143,7 @@ struct stmmac_axi {
+ 	bool axi_lpi_en;
+ 	bool axi_xit_frm;
+ 	bool axi_fb;
++	bool axi_kbbe;
+ };
+ 
+ struct stmmac_rxq_cfg {
+@@ -307,6 +313,8 @@ struct plat_stmmacenet_data {
+ 	int (*suspend)(struct device *dev, void *priv);
+ 	int (*resume)(struct device *dev, void *priv);
+ 	int (*mac_setup)(void *priv, struct mac_device_info *mac);
++	void (*get_queue_and_tc_from_vdma)(struct stmmac_priv *priv, u32 vdma_ch,
++					   unsigned long *queue_mask, u32 *tc);
+ 	int (*clks_config)(void *priv, bool enabled);
+ 	int (*crosststamp)(ktime_t *device, struct system_counterval_t *system,
+ 			   void *ctx);
+-- 
+2.34.1
+

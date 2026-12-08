@@ -1,0 +1,215 @@
+From f9fa354db0495f9b15878c054cc88e33de630f18 Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+Date: Thu, 5 Nov 2026 11:51:59 +0800
+Subject: [PATCH] PENDING: net: stmmac: relocate DWXGMAC PPS registers and
+ enable MTL RX overflow interrupt
+
+Describe the relocated PPS register block in struct dwxgmac_addrs and use it when programming flexible PPS outputs, pass the stmmac_priv to the flexible PPS callback so the relocated addresses are reachable, and enable the MTL RX overflow interrupt when configuring the RX queue mode.
+
+---
+ drivers/net/ethernet/stmicro/stmmac/dwmac5.c  |  3 ++-
+ drivers/net/ethernet/stmicro/stmmac/dwmac5.h  |  3 ++-
+ .../net/ethernet/stmicro/stmmac/dwxgmac2.h    | 19 +++++++++++++-----
+ .../ethernet/stmicro/stmmac/dwxgmac2_core.c   | 20 ++++++++++---------
+ .../ethernet/stmicro/stmmac/dwxgmac2_dma.c    |  4 ++++
+ drivers/net/ethernet/stmicro/stmmac/hwif.h    |  5 +++--
+ include/linux/stmmac.h                        |  2 ++
+ 7 files changed, 38 insertions(+), 18 deletions(-)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac5.c b/drivers/net/ethernet/stmicro/stmmac/dwmac5.c
+index f1bb981cab7c..4d30edc96ac8 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac5.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac5.c
+@@ -517,7 +517,8 @@ int dwmac5_rxp_config(void __iomem *ioaddr, struct stmmac_tc_entry *entries,
+ 	return ret;
+ }
+ 
+-int dwmac5_flex_pps_config(void __iomem *ioaddr, int index,
++int dwmac5_flex_pps_config(struct stmmac_priv *priv, void __iomem *ioaddr,
++			   int index,
+ 			   struct stmmac_pps_cfg *cfg, bool enable,
+ 			   u32 sub_second_inc, u32 systime_flags)
+ {
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac5.h b/drivers/net/ethernet/stmicro/stmmac/dwmac5.h
+index 00b151b3b688..e67e6e12ecb5 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac5.h
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac5.h
+@@ -90,7 +90,8 @@ int dwmac5_safety_feat_dump(struct stmmac_safety_stats *stats,
+ 			int index, unsigned long *count, const char **desc);
+ int dwmac5_rxp_config(void __iomem *ioaddr, struct stmmac_tc_entry *entries,
+ 		      unsigned int count);
+-int dwmac5_flex_pps_config(void __iomem *ioaddr, int index,
++int dwmac5_flex_pps_config(struct stmmac_priv *priv, void __iomem *ioaddr,
++			   int index,
+ 			   struct stmmac_pps_cfg *cfg, bool enable,
+ 			   u32 sub_second_inc, u32 systime_flags);
+ 
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
+index c99b790401ab..091c1e010f8c 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
+@@ -224,19 +224,28 @@
+ 
+ /* Timestamp registers */
+ #define XGMAC_TIMESTAMP_BASE_ADDR	0x00000d00
++#define XGMAC_PPS_BASE_ADDR		0x00000d80
+ 
+ static inline u32 xgmac_timestamp_base_addr(const struct dwxgmac_addrs *addrs)
+ {
+ 	return addrs ? addrs->timestamp_base : XGMAC_TIMESTAMP_BASE_ADDR;
+ }
+ 
++static inline u32 xgmac_pps_base_addr(const struct dwxgmac_addrs *addrs, u32 x)
++{
++	if (addrs)
++		return addrs->pps_base + x * addrs->pps_offset;
++
++	return XGMAC_PPS_BASE_ADDR + x * 0x10;
++}
++
+ #define XGMAC_TIMESTAMP_STATUS(a)	(xgmac_timestamp_base_addr(a) + 0x20)
+ #define XGMAC_TIMESTAMP_ATSNS_MASK	GENMASK(29, 25)
+ #define XGMAC_TXTSC			BIT(15)
+ #define XGMAC_TXTIMESTAMP_NSEC(a)	(xgmac_timestamp_base_addr(a) + 0x30)
+ #define XGMAC_TXTSSTSLO			GENMASK(30, 0)
+ #define XGMAC_TXTIMESTAMP_SEC(a)	(xgmac_timestamp_base_addr(a) + 0x34)
+-#define XGMAC_PPS_CONTROL		0x00000d70
++#define XGMAC_PPS_CONTROL(a)		(xgmac_timestamp_base_addr(a) + 0x70)
+ #define XGMAC_PPS_MAXIDX(x)		((((x) + 1) * 8) - 1)
+ #define XGMAC_PPS_MINIDX(x)		((x) * 8)
+ #define XGMAC_PPSx_MASK(x)		\
+@@ -250,11 +259,11 @@ static inline u32 xgmac_timestamp_base_addr(const struct dwxgmac_addrs *addrs)
+ #define XGMAC_PPSCMD_START		0x2
+ #define XGMAC_PPSCMD_STOP		0x5
+ #define XGMAC_PPSENx(x)			BIT(4 + (x) * 8)
+-#define XGMAC_PPSx_TARGET_TIME_SEC(x)	(0x00000d80 + (x) * 0x10)
+-#define XGMAC_PPSx_TARGET_TIME_NSEC(x)	(0x00000d84 + (x) * 0x10)
++#define XGMAC_PPSx_TARGET_TIME_SEC(a, x)	xgmac_pps_base_addr(a, x)
++#define XGMAC_PPSx_TARGET_TIME_NSEC(a, x)	(xgmac_pps_base_addr(a, x) + 0x04)
+ #define XGMAC_TRGTBUSY0			BIT(31)
+-#define XGMAC_PPSx_INTERVAL(x)		(0x00000d88 + (x) * 0x10)
+-#define XGMAC_PPSx_WIDTH(x)		(0x00000d8c + (x) * 0x10)
++#define XGMAC_PPSx_INTERVAL(a, x)	(xgmac_pps_base_addr(a, x) + 0x08)
++#define XGMAC_PPSx_WIDTH(a, x)		(xgmac_pps_base_addr(a, x) + 0x0c)
+ 
+ /* MTL Registers */
+ #define XGMAC_MTL_OPMODE		0x00001000
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c
+index 42e17939250d..d2813436979c 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c
+@@ -1159,12 +1159,14 @@ static int dwxgmac2_get_mac_tx_timestamp(struct mac_device_info *hw, u64 *ts)
+ 	return 0;
+ }
+ 
+-static int dwxgmac2_flex_pps_config(void __iomem *ioaddr, int index,
++static int dwxgmac2_flex_pps_config(struct stmmac_priv *priv,
++				    void __iomem *ioaddr, int index,
+ 				    struct stmmac_pps_cfg *cfg, bool enable,
+ 				    u32 sub_second_inc, u32 systime_flags)
+ {
+-	u32 tnsec = readl(ioaddr + XGMAC_PPSx_TARGET_TIME_NSEC(index));
+-	u32 val = readl(ioaddr + XGMAC_PPS_CONTROL);
++	const struct dwxgmac_addrs *addrs = priv->plat->dwxgmac_addrs;
++	u32 tnsec = readl(ioaddr + XGMAC_PPSx_TARGET_TIME_NSEC(addrs, index));
++	u32 val = readl(ioaddr + XGMAC_PPS_CONTROL(addrs));
+ 	u64 period;
+ 
+ 	if (tnsec & XGMAC_TRGTBUSY0)
+@@ -1176,7 +1178,7 @@ static int dwxgmac2_flex_pps_config(void __iomem *ioaddr, int index,
+ 
+ 	if (!enable) {
+ 		val |= XGMAC_PPSCMDx(index, XGMAC_PPSCMD_STOP);
+-		writel(val, ioaddr + XGMAC_PPS_CONTROL);
++		writel(val, ioaddr + XGMAC_PPS_CONTROL(addrs));
+ 		return 0;
+ 	}
+ 
+@@ -1196,11 +1198,11 @@ static int dwxgmac2_flex_pps_config(void __iomem *ioaddr, int index,
+ 	 */
+ 	val |= XGMAC_PPSENx(index);
+ 
+-	writel(cfg->start.tv_sec, ioaddr + XGMAC_PPSx_TARGET_TIME_SEC(index));
++	writel(cfg->start.tv_sec, ioaddr + XGMAC_PPSx_TARGET_TIME_SEC(addrs, index));
+ 
+ 	if (!(systime_flags & PTP_TCR_TSCTRLSSR))
+ 		cfg->start.tv_nsec = (cfg->start.tv_nsec * 1000) / 465;
+-	writel(cfg->start.tv_nsec, ioaddr + XGMAC_PPSx_TARGET_TIME_NSEC(index));
++	writel(cfg->start.tv_nsec, ioaddr + XGMAC_PPSx_TARGET_TIME_NSEC(addrs, index));
+ 
+ 	period = cfg->period.tv_sec * 1000000000;
+ 	period += cfg->period.tv_nsec;
+@@ -1210,16 +1212,16 @@ static int dwxgmac2_flex_pps_config(void __iomem *ioaddr, int index,
+ 	if (period <= 1)
+ 		return -EINVAL;
+ 
+-	writel(period - 1, ioaddr + XGMAC_PPSx_INTERVAL(index));
++	writel(period - 1, ioaddr + XGMAC_PPSx_INTERVAL(addrs, index));
+ 
+ 	period >>= 1;
+ 	if (period <= 1)
+ 		return -EINVAL;
+ 
+-	writel(period - 1, ioaddr + XGMAC_PPSx_WIDTH(index));
++	writel(period - 1, ioaddr + XGMAC_PPSx_WIDTH(addrs, index));
+ 
+ 	/* Finally, activate it */
+-	writel(val, ioaddr + XGMAC_PPS_CONTROL);
++	writel(val, ioaddr + XGMAC_PPS_CONTROL(addrs));
+ 	return 0;
+ }
+ 
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
+index b7e27d24f454..9d4343363252 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
+@@ -188,6 +188,10 @@ static void dwxgmac2_dma_rx_mode(struct stmmac_priv *priv, void __iomem *ioaddr,
+ 	}
+ 
+ 	writel(value, ioaddr + XGMAC_MTL_RXQ_OPMODE(addrs, channel));
++
++	/* Enable MTL RX overflow */
++	value = readl(ioaddr + XGMAC_MTL_QINTEN(addrs, channel));
++	writel(value | XGMAC_RXOIE, ioaddr + XGMAC_MTL_QINTEN(addrs, channel));
+ }
+ 
+ static void dwxgmac2_dma_tx_mode(struct stmmac_priv *priv, void __iomem *ioaddr,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/hwif.h b/drivers/net/ethernet/stmicro/stmmac/hwif.h
+index 5dcbee271e54..4e886060cfbf 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/hwif.h
++++ b/drivers/net/ethernet/stmicro/stmmac/hwif.h
+@@ -388,7 +388,8 @@ struct stmmac_ops {
+ 	int (*rxp_config)(void __iomem *ioaddr, struct stmmac_tc_entry *entries,
+ 			  unsigned int count);
+ 	/* Flexible PPS */
+-	int (*flex_pps_config)(void __iomem *ioaddr, int index,
++	int (*flex_pps_config)(struct stmmac_priv *priv, void __iomem *ioaddr,
++			       int index,
+ 			       struct stmmac_pps_cfg *cfg, bool enable,
+ 			       u32 sub_second_inc, u32 systime_flags);
+ 	/* Loopback for selftests */
+@@ -478,7 +479,7 @@ struct stmmac_ops {
+ #define stmmac_rxp_config(__priv, __args...) \
+ 	stmmac_do_callback(__priv, mac, rxp_config, __args)
+ #define stmmac_flex_pps_config(__priv, __args...) \
+-	stmmac_do_callback(__priv, mac, flex_pps_config, __args)
++	stmmac_do_callback(__priv, mac, flex_pps_config, __priv, __args)
+ #define stmmac_set_mac_loopback(__priv, __args...) \
+ 	stmmac_do_void_callback(__priv, mac, set_mac_loopback, __args)
+ #define stmmac_rss_configure(__priv, __args...) \
+diff --git a/include/linux/stmmac.h b/include/linux/stmmac.h
+index ba49aaeee5c2..8fe2cdc8af00 100644
+--- a/include/linux/stmmac.h
++++ b/include/linux/stmmac.h
+@@ -200,6 +200,8 @@ struct dwxgmac_addrs {
+ 	u32 mtl_chan_base;
+ 	u32 mtl_chan_offset;
+ 	u32 timestamp_base;
++	u32 pps_base;
++	u32 pps_offset;
+ };
+ 
+ enum dwmac_core_type {
+-- 
+2.34.1
+

@@ -1,0 +1,367 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yiftach Ariel <yariel@qti.qualcomm.com>
+Date: Tue, 13 Oct 2026 07:52:08 +0000
+Subject: [PATCH] firmware: qcom: scm: Add WAITQ_WAKE, skip_mutex and waitq fixes
+
+Add WAITQ_WAKE handling and skip_mutex support to the qcom SCM driver.
+
+Firmware sends WAITQ_WAKE when a request from the same VM waits on a
+wait queue. The driver sends QCOM_SCM_WAITQ_ACK and wakes the sleeping
+call on the wq_ctx.
+
+Add skip_mutex to struct qcom_scm_desc. A skip_mutex call does not hold
+the global SCM mutex while it sleeps. A counting semaphore, sized to the
+firmware wait-queue count, limits concurrent calls. skip_mutex is enabled
+only when the firmware reports at least two wait queues.
+
+SMCInvoke calls use skip_mutex, so a sleeping call cannot block another
+SCM call on the same wait queue. The waitq wait uses TASK_IDLE |
+TASK_FREEZABLE | TASK_KILLABLE, and the waitq handler returns -EPROBE_DEFER
+when no device is available. Add the scm_waitq_wake_ack tracepoint.
+
+Upstream-Status: Inappropriate [downstream ADCI support]
+Signed-off-by: Yiftach Ariel <yariel@qti.qualcomm.com>
+---
+ drivers/firmware/qcom/qcom_scm-legacy.c |  7 +---
+ drivers/firmware/qcom/qcom_scm-smc.c    | 66 +++++++++++++++++++++++++--------
+ drivers/firmware/qcom/qcom_scm.c        | 22 +++++++++--
+ drivers/firmware/qcom/qcom_scm.h        | 10 +++++
+ drivers/firmware/qcom/qcom_scm_trace.h  | 14 +++++++
+ 5 files changed, 96 insertions(+), 23 deletions(-)
+
+diff --git a/drivers/firmware/qcom/qcom_scm-legacy.c b/drivers/firmware/qcom/qcom_scm-legacy.c
+index 029e6d117..e69198cac 100644
+--- a/drivers/firmware/qcom/qcom_scm-legacy.c
++++ b/drivers/firmware/qcom/qcom_scm-legacy.c
+@@ -15,9 +15,6 @@
+ 
+ #include "qcom_scm.h"
+ 
+-static DEFINE_MUTEX(qcom_scm_lock);
+-
+-
+ /**
+  * struct arm_smccc_args
+  * @args:	The array of values used in registers in smc instruction
+@@ -173,11 +170,11 @@ int scm_legacy_call(struct device *dev, const struct qcom_scm_desc *desc,
+ 	smc.args[1] = (unsigned long)&context_id;
+ 	smc.args[2] = cmd_phys;
+ 
+-	mutex_lock(&qcom_scm_lock);
++	down(&qcom_scm_sem_lock);
+ 	__scm_legacy_do(&smc, &smc_res);
+ 	if (smc_res.a0)
+ 		ret = qcom_scm_remap_error(smc_res.a0);
+-	mutex_unlock(&qcom_scm_lock);
++	up(&qcom_scm_sem_lock);
+ 	if (ret)
+ 		goto out;
+ 
+diff --git a/drivers/firmware/qcom/qcom_scm-smc.c b/drivers/firmware/qcom/qcom_scm-smc.c
+index 127365ab1..22b6ec392 100644
+--- a/drivers/firmware/qcom/qcom_scm-smc.c
++++ b/drivers/firmware/qcom/qcom_scm-smc.c
+@@ -71,6 +71,19 @@ static void fill_wq_resume_args(struct arm_smccc_args *resume, u32 smc_call_ctx)
+ 	resume->args[2] = smc_call_ctx;
+ }
+ 
++static void fill_wq_wake_ack_args(struct arm_smccc_args *wake_ack, u32 smc_call_ctx)
++{
++	memset(wake_ack->args, 0, sizeof(wake_ack->args[0]) * ARRAY_SIZE(wake_ack->args));
++
++	wake_ack->args[0] = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL,
++					ARM_SMCCC_SMC_64, ARM_SMCCC_OWNER_SIP,
++					SCM_SMC_FNID(QCOM_SCM_SVC_WAITQ, QCOM_SCM_WAITQ_ACK));
++
++	wake_ack->args[1] = QCOM_SCM_ARGS(1);
++
++	wake_ack->args[2] = smc_call_ctx;
++}
++
+ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending)
+ {
+ 	int ret;
+@@ -95,51 +108,74 @@ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending)
+ 	return 0;
+ }
+ 
++#define IS_WAITQ_SLEEP_OR_WAKE(res) \
++	(res->a0 == QCOM_SCM_WAITQ_SLEEP || res->a0 == QCOM_SCM_WAITQ_WAKE)
++
+ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_args *waitq,
+ 					   struct arm_smccc_res *res)
+ {
+ 	int ret;
+ 	u32 wq_ctx, smc_call_ctx;
+-	struct arm_smccc_args resume;
++	struct arm_smccc_args fill;
+ 	struct arm_smccc_args *smc = waitq;
+ 
+ 	do {
+ 		__scm_smc_do_quirk(smc, res);
+ 
+-		if (res->a0 == QCOM_SCM_WAITQ_SLEEP) {
++		if (IS_WAITQ_SLEEP_OR_WAKE(res)) {
+ 			wq_ctx = res->a1;
+ 			smc_call_ctx = res->a2;
+ 
+-			trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
+-			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx);
+-			if (ret)
+-				return ret;
+-
+-			trace_scm_waitq_resume(smc_call_ctx);
+-			fill_wq_resume_args(&resume, smc_call_ctx);
+-			smc = &resume;
++			if (!dev) {
++				/* Protect the dev_get_drvdata() calls that follow */
++				return -EPROBE_DEFER;
++			}
++
++			if (res->a0 == QCOM_SCM_WAITQ_SLEEP) {
++				trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
++				ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx);
++				if (ret)
++					return ret;
++
++				trace_scm_waitq_resume(smc_call_ctx);
++				fill_wq_resume_args(&fill, smc_call_ctx);
++			} else {
++				trace_scm_waitq_wake_ack(wq_ctx, smc_call_ctx);
++				fill_wq_wake_ack_args(&fill, smc_call_ctx);
++				qcom_scm_waitq_wakeup(dev_get_drvdata(dev), wq_ctx);
++			}
++			smc = &fill;
+ 		}
+-	} while (res->a0 == QCOM_SCM_WAITQ_SLEEP);
++	} while (IS_WAITQ_SLEEP_OR_WAKE(res));
+ 
+ 	return 0;
+ }
+ 
+ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
+-			struct arm_smccc_res *res, bool atomic)
++			struct arm_smccc_res *res, bool atomic, bool desc_skip_mutex)
+ {
+ 	int ret, retry_count = 0;
++	bool skip_mutex;
+ 
+ 	if (atomic) {
+ 		__scm_smc_do_quirk(smc, res);
+ 		return 0;
+ 	}
+ 
++	skip_mutex = desc_skip_mutex && fw_supports_skip_mutex(dev);
++
+ 	do {
+-		mutex_lock(&qcom_scm_lock);
++		if (!skip_mutex)
++			mutex_lock(&qcom_scm_lock);
++
++		down(&qcom_scm_sem_lock);
+ 
+ 		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res);
+ 
+-		mutex_unlock(&qcom_scm_lock);
++		up(&qcom_scm_sem_lock);
++
++		if (!skip_mutex)
++			mutex_unlock(&qcom_scm_lock);
+ 
+ 		if (ret)
+ 			return ret;
+@@ -207,7 +243,7 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
+ 		smc.args[SCM_SMC_LAST_REG_IDX] = qcom_tzmem_to_phys(args_virt);
+ 	}
+ 
+-	ret = __scm_smc_do(dev, &smc, &smc_res, atomic);
++	ret = __scm_smc_do(dev, &smc, &smc_res, atomic, desc->skip_mutex);
+ 
+ 	trace_scm_smc_done(ret, smc.args[0], &smc_res);
+ 
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 5a250b891..627e3c6f3 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -63,6 +63,7 @@ struct qcom_scm {
+ 
+ 	struct qcom_tzmem_pool *mempool;
+ 	unsigned int wq_cnt;
++	bool fw_supports_skip_mutex;
+ };
+ 
+ struct qcom_scm_current_perm_info {
+@@ -159,6 +160,7 @@ static const struct {
+ };
+ 
+ #define QCOM_SCM_DEFAULT_WAITQ_COUNT 1
++#define QCOM_SCM_SKIP_MUTEX_MIN_WAITQ_COUNT 2
+ 
+ static const char * const qcom_scm_convention_names[] = {
+ 	[SMC_CONVENTION_UNKNOWN] = "unknown",
+@@ -176,6 +178,8 @@ static const char * const download_mode_name[] = {
+ 
+ static struct qcom_scm *__scm;
+ 
++DEFINE_SEMAPHORE(qcom_scm_sem_lock, 1);
++
+ static int qcom_scm_clk_enable(void)
+ {
+ 	int ret;
+@@ -2590,6 +2594,7 @@ int qcom_scm_qtee_invoke_smc_legacy(phys_addr_t inbuf, size_t inbuf_size,
+ 		.args[3] = outbuf_size,
+ 		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
+ 					 QCOM_SCM_RW, QCOM_SCM_VAL),
++		.skip_mutex = true,
+ 	};
+ 	struct qcom_scm_res res;
+ 	int ret;
+@@ -2637,6 +2642,7 @@ int qcom_scm_qtee_invoke_smc(phys_addr_t inbuf, size_t inbuf_size,
+ 		.args[3] = outbuf_size,
+ 		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
+ 					 QCOM_SCM_RW, QCOM_SCM_VAL),
++		.skip_mutex = true,
+ 	};
+ 	struct qcom_scm_res res;
+ 	int ret;
+@@ -2676,6 +2682,7 @@ int qcom_scm_qtee_callback_response(phys_addr_t buf, size_t buf_size,
+ 		.args[0] = buf,
+ 		.args[1] = buf_size,
+ 		.arginfo = QCOM_SCM_ARGS(2, QCOM_SCM_RW, QCOM_SCM_VAL),
++		.skip_mutex = true,
+ 	};
+ 	struct qcom_scm_res res;
+ 	int ret;
+@@ -2860,6 +2867,13 @@ static struct completion *qcom_scm_get_completion(struct qcom_scm *scm, u32 wq_c
+ 	return &scm->waitq_comps[wq_ctx];
+ }
+ 
++bool fw_supports_skip_mutex(struct device *dev)
++{
++	struct qcom_scm *scm = dev_get_drvdata(dev);
++
++	return scm->fw_supports_skip_mutex;
++}
++
+ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
+ {
+ 	struct qcom_scm *scm = dev_get_drvdata(dev);
+@@ -2869,12 +2883,12 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
+ 	if (IS_ERR(wq))
+ 		return PTR_ERR(wq);
+ 
+-	wait_for_completion_state(wq, TASK_IDLE);
++	wait_for_completion_state(wq, TASK_IDLE | TASK_FREEZABLE | TASK_KILLABLE);
+ 
+ 	return 0;
+ }
+ 
+-static int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
++int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
+ {
+ 	struct completion *wq;
+ 
+@@ -3076,7 +3090,9 @@ static int qcom_scm_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	ret = qcom_scm_query_waitq_count(scm);
+-	scm->wq_cnt = ret < 0 ? QCOM_SCM_DEFAULT_WAITQ_COUNT : ret;
++	scm->wq_cnt = ret <= 0 ? QCOM_SCM_DEFAULT_WAITQ_COUNT : ret;
++	scm->fw_supports_skip_mutex = scm->wq_cnt >= QCOM_SCM_SKIP_MUTEX_MIN_WAITQ_COUNT;
++	sema_init(&qcom_scm_sem_lock, scm->wq_cnt);
+ 	scm->waitq_comps = devm_kcalloc(&pdev->dev, scm->wq_cnt, sizeof(*scm->waitq_comps),
+ 					GFP_KERNEL);
+ 	if (!scm->waitq_comps)
+diff --git a/drivers/firmware/qcom/qcom_scm.h b/drivers/firmware/qcom/qcom_scm.h
+index cf90a565f..9b288e4fa 100644
+--- a/drivers/firmware/qcom/qcom_scm.h
++++ b/drivers/firmware/qcom/qcom_scm.h
+@@ -4,6 +4,8 @@
+ #ifndef __QCOM_SCM_INT_H
+ #define __QCOM_SCM_INT_H
+ 
++#include <linux/semaphore.h>
++
+ struct device;
+ struct qcom_tzmem_pool;
+ 
+@@ -15,6 +17,7 @@ enum qcom_scm_convention {
+ };
+ 
+ extern enum qcom_scm_convention qcom_scm_convention;
++extern struct semaphore qcom_scm_sem_lock;
+ 
+ #define MAX_QCOM_SCM_ARGS 10
+ #define MAX_QCOM_SCM_RETS 3
+@@ -49,6 +52,7 @@ enum qcom_scm_arg_types {
+  * @arginfo:	Metadata describing the arguments in args[]
+  * @args:	The array of arguments for the secure syscall
+  * @owner: Owner identifier
++ * @skip_mutex: Do not hold the global SCM mutex while this call sleeps on a waitqueue
+  */
+ struct qcom_scm_desc {
+ 	u32 svc;
+@@ -56,6 +60,7 @@ struct qcom_scm_desc {
+ 	u32 arginfo;
+ 	u64 args[MAX_QCOM_SCM_ARGS];
+ 	u32 owner;
++	bool skip_mutex;
+ };
+ 
+ /**
+@@ -66,8 +71,11 @@ struct qcom_scm_res {
+ 	u64 result[MAX_QCOM_SCM_RETS];
+ };
+ 
++struct qcom_scm;
+ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx);
++int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx);
+ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending);
++bool fw_supports_skip_mutex(struct device *dev);
+ 
+ #define SCM_SMC_FNID(s, c)	((((s) & 0xFF) << 8) | ((c) & 0xFF))
+ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
+@@ -151,6 +159,7 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
+ #define QCOM_SCM_SMMU_CONFIG_ERRATA1_CLIENT_ALL	0x02
+ 
+ #define QCOM_SCM_SVC_WAITQ			0x24
++#define QCOM_SCM_WAITQ_ACK			0x01
+ #define QCOM_SCM_WAITQ_RESUME			0x02
+ #define QCOM_SCM_WAITQ_GET_WQ_CTX		0x03
+ #define QCOM_SCM_WAITQ_GET_INFO		0x04
+@@ -174,6 +183,7 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
+ #define QCOM_SCM_ERROR		-1
+ #define QCOM_SCM_INTERRUPTED	1
+ #define QCOM_SCM_WAITQ_SLEEP	2
++#define QCOM_SCM_WAITQ_WAKE	3
+ 
+ static inline int qcom_scm_remap_error(int err)
+ {
+diff --git a/drivers/firmware/qcom/qcom_scm_trace.h b/drivers/firmware/qcom/qcom_scm_trace.h
+index 6c911124f..383c6bfb8 100644
+--- a/drivers/firmware/qcom/qcom_scm_trace.h
++++ b/drivers/firmware/qcom/qcom_scm_trace.h
+@@ -65,6 +65,20 @@ TRACE_EVENT(scm_waitq_sleep,
+ 	TP_printk("wq_ctx:%u, smc_call_ctx:%u", __entry->wq_ctx, __entry->smc_call_ctx)
+ );
+ 
++TRACE_EVENT(scm_waitq_wake_ack,
++	TP_PROTO(u32 wq_ctx, u32 smc_ctx),
++	TP_ARGS(wq_ctx, smc_ctx),
++	TP_STRUCT__entry(
++		__field(u32, wq_ctx)
++		__field(u32, smc_call_ctx)
++	),
++	TP_fast_assign(
++		__entry->wq_ctx = wq_ctx;
++		__entry->smc_call_ctx = smc_ctx;
++	),
++	TP_printk("wq_ctx:%u, smc_call_ctx:%u", __entry->wq_ctx, __entry->smc_call_ctx)
++);
++
+ TRACE_EVENT(scm_waitq_resume,
+ 
+ 	TP_PROTO(u32 smc_ctx),
+-- 
+2.43.0
+

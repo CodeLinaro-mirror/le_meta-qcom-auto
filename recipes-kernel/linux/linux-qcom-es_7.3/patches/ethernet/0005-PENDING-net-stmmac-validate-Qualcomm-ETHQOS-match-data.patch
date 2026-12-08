@@ -1,0 +1,27 @@
+From a3a3317ccc13f2abfa85ba65b598c0804bf32236 Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+Date: Thu, 5 Nov 2026 01:03:22 +0800
+Subject: [PATCH] PENDING: net: stmmac: validate Qualcomm ETHQOS match data
+
+Reject an ETHQOS device without match data before dereferencing its driver data.
+---
+ drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
+index 0da8f85be45f..f05f4435e31b 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
+@@ -1041,6 +1041,9 @@ static int qcom_ethqos_probe(struct platform_device *pdev)
+ 				     "Failed to map rgmii resource\n");
+ 
+ 	data = of_device_get_match_data(dev);
++	if (!data)
++		return dev_err_probe(dev, -EINVAL, "Missing match data\n");
++
+ 	plat_dat->dma_cfg->vdma_tc_map = data->vdma_tc_map;
+ 	plat_dat->dma_cfg->pdma_tc_map = data->pdma_tc_map;
+ 	plat_dat->dma_cfg->dma_map_size = data->dma_map_size;
+-- 
+2.34.1
+

@@ -54,11 +54,6 @@ def fix_scm(txt):
     txt = re.sub(r'qcom_scm_kgsl_set_smmu_gos_aperture\(([^,)]*),\s*[^)]*\)',
                  r'qcom_scm_set_gpu_smmu_aperture(\1)', txt)
     # Comment out removed function calls that span multiple lines
-    # qcom_scm_ddrbw_profiler
-    txt = re.sub(
-        r'(scm_data\.ret\s*=\s*qcom_scm_ddrbw_profiler[^;]*;)',
-        r'scm_data.ret = -ENOSYS; /* kernel 7.1: qcom_scm_ddrbw_profiler removed */',
-        txt, flags=re.DOTALL)
     # qcom_scm_get_secure_state
     txt = re.sub(
         r'(scm_data\.ret\s*=\s*qcom_scm_get_secure_state[^;]*;)',

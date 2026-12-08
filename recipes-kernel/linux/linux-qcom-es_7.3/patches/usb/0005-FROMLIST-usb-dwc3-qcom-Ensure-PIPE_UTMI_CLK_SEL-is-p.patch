@@ -1,0 +1,133 @@
+From 6a8d520db3bde34c3feda64e5e0046da3a371b5b Mon Sep 17 00:00:00 2001
+From: Shazad Hussain <shazhuss@qti.qualcomm.com>
+Date: Wed, 2 Dec 2026 10:54:00 +0530
+Subject: [PATCH 05/21] FROMLIST: usb: dwc3-qcom: Ensure PIPE_UTMI_CLK_SEL is
+ proper after APPS Resume
+
+During APPS Suspend, the clock controller unit disables all
+clocks to the CPU and subsystems, causing the controller to
+enter the Power-On Reset (POR) state. This results in the
+loss of Qscratch programming.
+
+Upon APPS Resume, the USB controller does not have the proper
+PIPE_UTMI_CLK_SEL set. Address the issue by ensuring that the
+PIPE_UTMI_CLK_SEL is properly set for the controller after the
+system resumes from APPS Suspend (not on wakeup resume, where
+the register state is preserved).
+
+Also rename utmi_as_pipe_clk -> ignore_pipe_clk and
+has_eusb2_phy -> uses_eusb2_phy for consistency with the upstream
+patch series.
+
+Signed-off-by: Sriram Dash <quic_sriramd@quicinc.com>
+---
+ drivers/usb/dwc3/dwc3-qcom.c | 24 ++++++++++++------------
+ 1 file changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/usb/dwc3/dwc3-qcom.c b/drivers/usb/dwc3/dwc3-qcom.c
+index d4b283dd4696..d2f05889b504 100644
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -98,7 +98,7 @@ struct dwc3_qcom {
+ 	enum usb_dr_mode	mode;
+ 	bool			is_suspended;
+ 	bool			pm_suspended;
+-	bool			utmi_as_pipe_clk;
++	bool			ignore_pipe_clk;
+ 	bool			dp_active;
+ 	bool			dp_only;
+ 	bool			mux_deferred;
+@@ -111,7 +111,7 @@ struct dwc3_qcom {
+ 
+ 	enum usb_role		current_role;
+ 
+-	bool			has_eusb2_phy;
++	bool			uses_eusb2_phy;
+ 
+ 	/* Serializes the role notifier against system suspend and resume */
+ 	struct mutex		role_lock;
+@@ -310,13 +310,13 @@ static void dwc3_qcom_disable_port_interrupts(struct dwc3_qcom *qcom, int port_i
+ 	dwc3_qcom_disable_wakeup_irq(port->qusb2_phy_irq);
+ 
+ 	if (port->usb2_speed == USB_SPEED_LOW) {
+-		if (qcom->has_eusb2_phy)
++		if (qcom->uses_eusb2_phy)
+ 			dwc3_qcom_disable_wakeup_irq(port->dp_hs_phy_irq);
+ 		else
+ 			dwc3_qcom_disable_wakeup_irq(port->dm_hs_phy_irq);
+ 	} else if ((port->usb2_speed == USB_SPEED_HIGH) ||
+ 			(port->usb2_speed == USB_SPEED_FULL)) {
+-		if (qcom->has_eusb2_phy)
++		if (qcom->uses_eusb2_phy)
+ 			dwc3_qcom_disable_wakeup_irq(port->dm_hs_phy_irq);
+ 		else
+ 			dwc3_qcom_disable_wakeup_irq(port->dp_hs_phy_irq);
+@@ -346,7 +346,7 @@ static void dwc3_qcom_enable_port_interrupts(struct dwc3_qcom *qcom, int port_in
+ 	 */
+ 
+ 	if (port->usb2_speed == USB_SPEED_LOW) {
+-		if (qcom->has_eusb2_phy)
++		if (qcom->uses_eusb2_phy)
+ 			dwc3_qcom_enable_wakeup_irq(port->dp_hs_phy_irq,
+ 						    IRQ_TYPE_EDGE_RISING);
+ 		else
+@@ -354,7 +354,7 @@ static void dwc3_qcom_enable_port_interrupts(struct dwc3_qcom *qcom, int port_in
+ 						    IRQ_TYPE_EDGE_FALLING);
+ 	} else if ((port->usb2_speed == USB_SPEED_HIGH) ||
+ 			(port->usb2_speed == USB_SPEED_FULL)) {
+-		if (qcom->has_eusb2_phy)
++		if (qcom->uses_eusb2_phy)
+ 			dwc3_qcom_enable_wakeup_irq(port->dm_hs_phy_irq,
+ 						    IRQ_TYPE_EDGE_RISING);
+ 		else
+@@ -416,7 +416,7 @@ static void dwc3_qcom_update_pipe_clk(struct dwc3_qcom *qcom)
+ {
+ 	lockdep_assert_held(&qcom->pipe_clk_lock);
+ 
+-	if (qcom->mode_switch && !qcom->utmi_as_pipe_clk &&
++	if (qcom->mode_switch && !qcom->ignore_pipe_clk &&
+ 	    qcom->dp_only != dwc3_qcom_utmi_clk_selected(qcom))
+ 		dwc3_qcom_select_utmi_clk(qcom, qcom->dp_only);
+ }
+@@ -499,7 +499,7 @@ static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
+ 	 * for the PIPE domain again, or the core can't run without a PIPE
+ 	 * clock ("failed to enable ep0out").
+ 	 */
+-	if (qcom->utmi_as_pipe_clk)
++	if (!wakeup && qcom->ignore_pipe_clk)
+ 		dwc3_qcom_select_utmi_clk(qcom, true);
+ 
+ 	scoped_guard(mutex, &qcom->pipe_clk_lock)
+@@ -872,9 +872,9 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 	 * Disable pipe_clk requirement if specified. Used when dwc3
+ 	 * operates without SSPHY and only HS/FS/LS modes are supported.
+ 	 */
+-	qcom->utmi_as_pipe_clk =
++	qcom->ignore_pipe_clk =
+ 		device_property_read_bool(dev, "qcom,select-utmi-as-pipe-clk");
+-	if (qcom->utmi_as_pipe_clk && !(data && data->defer_utmi_clk_sel))
++	if (qcom->ignore_pipe_clk && !(data && data->defer_utmi_clk_sel))
+ 		dwc3_qcom_select_utmi_clk(qcom, true);
+ 
+ 	phy = devm_of_phy_get_by_index(dev, dev->of_node, 0);
+@@ -886,7 +886,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 		}
+ 		phy = NULL;
+ 	}
+-	qcom->has_eusb2_phy = (phy_get_type(phy) == PHY_TYPE_EUSB2);
++	qcom->uses_eusb2_phy = (phy_get_type(phy) == PHY_TYPE_EUSB2);
+ 
+ 	qcom->mode = usb_get_dr_mode(dev);
+ 
+@@ -913,7 +913,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
+ 	probe_data.dwc = &qcom->dwc;
+ 	probe_data.res = &res;
+ 	probe_data.ignore_clocks_and_resets = true;
+-	probe_data.early_phy_init = qcom->utmi_as_pipe_clk && data && data->defer_utmi_clk_sel;
++	probe_data.early_phy_init = qcom->ignore_pipe_clk && data && data->defer_utmi_clk_sel;
+ 	probe_data.properties = DWC3_DEFAULT_PROPERTIES;
+ 	probe_data.properties.skip_phy_init = true;
+ 	ret = dwc3_core_probe(&probe_data);
+-- 
+2.34.1
+
