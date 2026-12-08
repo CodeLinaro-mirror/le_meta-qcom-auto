@@ -1,0 +1,164 @@
+From 4937d7694d85bbd9827a77b50dba1eb9245cdfeb Mon Sep 17 00:00:00 2001
+From: Yongkui Yang <yongkuiy@qti.qualcomm.com>
+Date: Sat, 28 Nov 2026 11:02:12 +0530
+Subject: [PATCH] PENDING: cpuidle: psci-domain: Skip system-suspend-only
+ domain idle states in runtime idle
+
+On Nord the system level PSCI OSI domain idle state 0x0200C353 matches
+the GearVM VPM threshold, so the hypervisor notifies GearVM whenever the
+last vCPU suspends with it. If runtime cpuidle may pick that state, an
+ordinary idle period (e.g. at boot) is treated as a VM system suspend
+and spuriously starts STR, which ends in a PWR_SEQ_WDOG reset. Before
+the param was changed, runtime idle used 0x02000153 which stays below
+the threshold.
+
+Allow a PSCI PM domain to describe both states and add a DT property
+"qcom,system-suspend-only" for domain idle state nodes. States carrying
+it are cached in a per-domain mask at init. The runtime governor
+callback (power_down_ok) first runs the regular pm_domain_cpu_gov
+selection, then falls back to the deepest state below it that is not
+marked; if none is left the domain stays on. The system-wide suspend
+callback (system_power_down_ok, used by s2idle) is unchanged and still
+selects the deepest state, i.e. the marked one.
+
+Domains without any marked state keep using pm_domain_cpu_gov, so
+behaviour is unchanged for all other platforms and DTs.
+
+Signed-off-by: Yongkui Yang <yongkuiy@qti.qualcomm.com>
+
+Upstream-Status: Pending
+---
+ drivers/cpuidle/cpuidle-psci-domain.c | 85 ++++++++++++++++++++++++++-
+ 1 file changed, 82 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/cpuidle/cpuidle-psci-domain.c b/drivers/cpuidle/cpuidle-psci-domain.c
+index b9e4ad7d43a3..eb98e7695f8e 100644
+--- a/drivers/cpuidle/cpuidle-psci-domain.c
++++ b/drivers/cpuidle/cpuidle-psci-domain.c
+@@ -12,6 +12,7 @@
+ #include <linux/cpu.h>
+ #include <linux/device.h>
+ #include <linux/kernel.h>
++#include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_domain.h>
+ #include <linux/pm_runtime.h>
+@@ -29,6 +30,76 @@ struct psci_pd_provider {
+ 
+ static LIST_HEAD(psci_pd_providers);
+ 
++struct psci_pd_gov {
++	struct dev_power_governor gov;
++	u32 suspend_only_mask;
++};
++
++static inline struct psci_pd_gov *to_psci_pd_gov(struct dev_power_governor *gov)
++{
++	return container_of(gov, struct psci_pd_gov, gov);
++}
++
++/*
++ * Domain idle states marked with "qcom,system-suspend-only" are skipped during
++ * runtime idle and are only selected by the system_power_down_ok() callback,
++ * i.e. during system-wide suspend (s2idle).
++ */
++static bool psci_pd_power_down_ok(struct dev_pm_domain *domain)
++{
++	struct generic_pm_domain *genpd = pd_to_genpd(domain);
++	struct psci_pd_gov *pd_gov = to_psci_pd_gov(genpd->gov);
++	int i;
++
++	if (!pm_domain_cpu_gov.power_down_ok(domain))
++		return false;
++
++	for (i = genpd->state_idx; i >= 0; i--) {
++		if (!(pd_gov->suspend_only_mask & BIT(i))) {
++			genpd->state_idx = i;
++			return true;
++		}
++	}
++
++	return false;
++}
++
++static struct dev_power_governor *psci_pd_alloc_gov(struct generic_pm_domain *pd)
++{
++	struct psci_pd_gov *pd_gov;
++	u32 mask = 0;
++	unsigned int i;
++
++	if (!pd->states)
++		return NULL;
++
++	for (i = 0; i < pd->state_count && i < 32; i++) {
++		if (of_property_read_bool(to_of_node(pd->states[i].fwnode),
++					  "qcom,system-suspend-only"))
++			mask |= BIT(i);
++	}
++
++	if (!mask)
++		return &pm_domain_cpu_gov;
++
++	pd_gov = kzalloc_obj(*pd_gov);
++	if (!pd_gov)
++		return ERR_PTR(-ENOMEM);
++
++	pd_gov->gov = pm_domain_cpu_gov;
++	pd_gov->gov.power_down_ok = psci_pd_power_down_ok;
++	pd_gov->suspend_only_mask = mask;
++
++	pr_info("%s: system-suspend-only state mask %#x\n", pd->name, mask);
++	return &pd_gov->gov;
++}
++
++static void psci_pd_free_gov(struct dev_power_governor *gov)
++{
++	if (gov && gov != &pm_domain_cpu_gov)
++		kfree(to_psci_pd_gov(gov));
++}
++
+ static int psci_pd_power_off(struct generic_pm_domain *pd)
+ {
+ 	struct genpd_power_state *state = &pd->states[pd->state_idx];
+@@ -76,11 +147,15 @@ static int psci_pd_init(struct device_node *np, bool use_osi)
+ 	}
+ 
+ 	/* Use governor for CPU PM domains if it has some states to manage. */
+-	pd_gov = pd->states ? &pm_domain_cpu_gov : NULL;
++	pd_gov = psci_pd_alloc_gov(pd);
++	if (IS_ERR(pd_gov)) {
++		ret = PTR_ERR(pd_gov);
++		goto free_pd_prov;
++	}
+ 
+ 	ret = pm_genpd_init(pd, pd_gov, false);
+ 	if (ret)
+-		goto free_pd_prov;
++		goto free_gov;
+ 
+ 	ret = of_genpd_add_provider_simple(np, pd);
+ 	if (ret)
+@@ -94,6 +169,8 @@ static int psci_pd_init(struct device_node *np, bool use_osi)
+ 
+ remove_pd:
+ 	pm_genpd_remove(pd);
++free_gov:
++	psci_pd_free_gov(pd_gov);
+ free_pd_prov:
+ 	kfree(pd_provider);
+ free_pd:
+@@ -113,8 +190,10 @@ static void psci_pd_remove(void)
+ 		of_genpd_del_provider(pd_provider->node);
+ 
+ 		genpd = of_genpd_remove_last(pd_provider->node);
+-		if (!IS_ERR(genpd))
++		if (!IS_ERR(genpd)) {
++			psci_pd_free_gov(genpd->gov);
+ 			kfree(genpd);
++		}
+ 
+ 		of_node_put(pd_provider->node);
+ 		list_del(&pd_provider->link);
+-- 
+2.43.0
+
