@@ -18,6 +18,7 @@ METAL_MODULES_BUILD = "drivers/aop-set-ddr.ko drivers/silent_boot.ko drivers/wal
 
 VIRT_MODULES_BUILD = "${@bb.utils.contains('PREFERRED_VERSION_linux-msm', '6.12', 'socinfo_dt.ko subsystem_notif_virt.ko boot_marker.ko virtio_ssr.ko', '', d)}"
 VIRT_MODULES_BUILD:append:qclinux-gvm-gen5 = " drivers/socinfo_dt.ko drivers/subsystem_notif_virt.ko drivers/virtio_ssr.ko"
+VIRT_MODULES_BUILD:append:gvm-omnix = " drivers/virtio_ssr.ko"
 
 VIRT_MODULES_BUILD:append:gvm-gen4-5 = "${@bb.utils.contains('PREFERRED_VERSION_linux-msm', '6.12', ' hfastrpc.ko', ' drivers/virtual_fastrpc/hfastrpc.ko', d)}"
 VIRT_MODULES_BUILD:append:gvm-gen5 = " hfastrpc.ko"
@@ -48,6 +49,10 @@ VIRT_PROVIDES_MODULES:append:gvm-gen4-5 = " kernel-module-hfastrpc-${KERNEL_VERS
 VIRT_PROVIDES_MODULES:append:gvm-gen5 = " kernel-module-hfastrpc-${KERNEL_VERSION}"
 VIRT_PROVIDES_MODULES:append:qclinux-gvm-gen5 = " kernel-module-hfastrpc-${KERNEL_VERSION}"
 
+# gvm-omnix: modules are split into their own kernel-module-* packages, don't
+# RPROVIDE them here or platformdlkm satisfies its own RDEPENDS
+VIRT_PROVIDES_MODULES:gvm-omnix = ""
+
 EXT_MODULE = "vendor/qcom/opensource/platform-kernel"
 
 # Override do_compile for qclinux-gvm-gen5: pass CONFIG vars directly to make so that
@@ -69,6 +74,22 @@ do_compile:qclinux-gvm-gen5() {
                CONFIG_VIRTIO_FASTRPC=m \
                CONFIG_VIRTIO_SSR=m \
                ${MAKE_TARGETS}
+}
+
+# gvm-omnix (linux-qcom-next): build only the listed .ko targets, the other
+# drivers pulled in by CONFIG_ARCH_QTI_VM are not ported to this kernel yet.
+do_compile:gvm-omnix() {
+    unset CFLAGS CPPFLAGS CXXFLAGS LDFLAGS
+    oe_runmake KERNEL_PATH=${STAGING_KERNEL_DIR} \
+               KERNEL_VERSION=${KERNEL_VERSION} \
+               CC="${KERNEL_CC}" LD="${KERNEL_LD}" \
+               AR="${KERNEL_AR}" OBJCOPY="${KERNEL_OBJCOPY}" \
+               STRIP="${KERNEL_STRIP}" \
+               O=${STAGING_KERNEL_BUILDDIR} \
+               KBUILD_EXTRA_SYMBOLS="${KBUILD_EXTRA_SYMBOLS}" \
+               CONFIG_ARCH_QTI_VM=y \
+               CONFIG_VIRTIO_SSR=m \
+               M=${@os.path.relpath('${S}', '${STAGING_KERNEL_DIR}')} ${TECHPACK_MODULES}
 }
 
 do_configure:prepend:gvm-gen4-5() {
