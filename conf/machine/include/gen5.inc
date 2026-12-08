@@ -5,7 +5,7 @@ SOC_FAMILY = "gen5"
 SOC_FAMILY ?= "sa-common"
 include conf/machine/include/soc-family.inc
 PRODUCT = "${MACHINE}"
-PREFERRED_PROVIDER_virtual/kernel = "linux-qcom-custom-rt"
+PREFERRED_PROVIDER_virtual/kernel ??= "linux-qcom-custom-rt"
 PREFERRED_PROVIDER_virtual/kernel-headers = "linux-kernel-qcom-headers"
 PREFERRED_VERSION_linux-qcom-custom-rt = "6.6"
 
