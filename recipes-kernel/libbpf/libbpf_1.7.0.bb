@@ -13,7 +13,7 @@ SRC_URI = "git://github.com/libbpf/libbpf.git;protocol=https;branch=master \
            "
 SRCREV = "f5dcbae736e5d7f83a35718e01be1a8e3010fa39"
 
-S = "${WORKDIR}/git/src"
+S = "${UNPACKDIR}/${BP}/src"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 COMPATIBLE_HOST = "(x86_64|i.86|arm|aarch64|riscv64|powerpc|powerpc64|mips64).*-linux"
