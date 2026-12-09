@@ -21,6 +21,7 @@ RDEPENDS:${PN} += "\
     iproute2 \
     iproute2-ss \
     iproute2-tc \
+    iproute2-bridge \
     tcpdump \
     phytool \
     vlan \
