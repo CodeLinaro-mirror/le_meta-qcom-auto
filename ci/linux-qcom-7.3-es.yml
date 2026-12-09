@@ -1,0 +1,7 @@
+header:
+  version: 14
+
+local_conf_header:
+  kernelprovider: |
+    # Build the early-sample QCOM kernel recipe instead of the default kernel provider
+    PREFERRED_PROVIDER_virtual/kernel = "linux-qcom-es"
