@@ -1,5 +1,5 @@
-From a9045b616ba7a48eceda4365c082cc745c87c44e Mon Sep 17 00:00:00 2001
-From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+From 88730c8cc4aa1d6244252a2f83f4891db9c2848a Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
 Date: Thu, 5 Nov 2026 11:52:00 +0800
 Subject: [PATCH] PENDING: dt-bindings: arm64: dts: qcom: nord: add common
  Ethernet node
@@ -9,12 +9,14 @@ bindings. Add the automotive ethernet0 node to nord-gearvm.dtsi, the
 automotive platform description, together with its PCS and SerDes PHY.
 The embedded (non-automotive) platform description is left untouched.
 
+Signed-off-by: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
+Signed-off-by: Jichao <jichzhu@qti.qualcomm.com>
 ---
- .../devicetree/bindings/net/qcom,ethqos.yaml  |  84 +++++++-
+ .../devicetree/bindings/net/qcom,ethqos.yaml  |  84 ++++++-
  .../devicetree/bindings/net/snps,dwmac.yaml   |   7 +
- arch/arm64/boot/dts/qcom/nord-gearvm.dtsi     | 204 +++++++++++++++++++
+ arch/arm64/boot/dts/qcom/nord-gearvm.dtsi     | 206 ++++++++++++++++++
  arch/arm64/boot/dts/qcom/nord-ride.dts        |   4 +
- 4 files changed, 290 insertions(+), 9 deletions(-)
+ 4 files changed, 292 insertions(+), 9 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/net/qcom,ethqos.yaml b/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
 index 5cefd5fe62f6..0035bbd9ab7d 100644
@@ -162,13 +164,13 @@ index eb78de951ffc..82f121dd4ae0 100644
    - compatible
    - reg
 diff --git a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
-index 5514f9a6f49f..2bc96ac92354 100644
+index 5514f9a6f49f..6a6dcc7e944b 100644
 --- a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
 +++ b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
-@@ -5,6 +5,210 @@
-
+@@ -5,6 +5,212 @@
+ 
  #include "nord.dtsi"
-
+ 
 +&soc {
 +	/delete-node/ xpcs@1a14000;
 +	/delete-node/ ethernet@1a00000;
@@ -179,18 +181,20 @@ index 5514f9a6f49f..2bc96ac92354 100644
 +		reg-names = "qxpcs";
 +	};
 +
-+	serdes0: serdes0-phy {
++	serdes0: phy@88f8000 {
 +		compatible = "qcom,sa8797p-dwmac-sgmii-phy";
++		reg = <0x0 0x088f8000 0x0 0xe10>;
 +		power-domains = <&scmi7_dvfs 0>, <&scmi7_dvfs 1>;
-+		power-domain-names = "perf_serdes", "perf_5g_serdes";
++		power-domain-names = "serdes", "serdes-5g";
 +		#phy-cells = <0>;
 +	};
 +
-+	serdes1: serdes1-phy {
++	serdes1: phy@88fc000 {
 +		compatible = "qcom,sa8797p-dwmac-sgmii-phy";
++		reg = <0x0 0x088fc000 0x0 0xe10>;
 +		status = "disabled";
 +		power-domains = <&scmi8_dvfs 0>, <&scmi8_dvfs 1>;
-+		power-domain-names = "perf_serdes", "perf_5g_serdes";
++		power-domain-names = "serdes", "serdes-5g";
 +		#phy-cells = <0>;
 +	};
 +
@@ -227,7 +231,7 @@ index 5514f9a6f49f..2bc96ac92354 100644
 +			 <&apps_smmu_2 0x120a 0x0>;
 +
 +		power-domains = <&scmi7_pd 0>, <&scmi7_pd 1>;
-+		power-domain-names = "power_core", "power_mdio";
++		power-domain-names = "core", "mdio";
 +
 +		phys = <&serdes0>;
 +		phy-names = "serdes";

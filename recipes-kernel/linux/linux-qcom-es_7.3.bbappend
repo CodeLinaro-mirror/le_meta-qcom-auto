@@ -52,6 +52,17 @@ SRC_URI:append = " \
 "
 
 # Enable Ethernet patch.
+SRC_URI:append = " \
+    file://ethernet/0001-PENDING-dt-bindings-arm64-dts-qcom-nord-add-common-Ethernet-node.patch \
+    file://ethernet/0002-PENDING-net-pcs-add-Qualcomm-automotive-XPCS-driver.patch \
+    file://ethernet/0003-PENDING-net-stmmac-enable-DW25GMAC-MMC-counters.patch \
+    file://ethernet/0004-PENDING-net-stmmac-validate-Qualcomm-ETHQOS-match-data.patch \
+    file://ethernet/0005-PENDING-net-stmmac-relocate-DWXGMAC-PPS-registers.patch \
+    file://ethernet/0006-PENDING-net-stmmac-integrate-Qualcomm-automotive-PCS.patch \
+    file://ethernet/0007-PENDING-net-stmmac-qcom-ethqos-read-HDMA-mapping-from-DT-and-add-CBS-POR.patch \
+    file://ethernet/0008-PENDING-phy-qcom-add-SCMI-managed-Ethernet-SerDes-PHY.patch \
+    file://ethernet/0009-PENDING-net-stmmac-qcom-ethqos-restore-HLOS-SCMI-setup-split-and-SCMI-suspend-resume.patch \
+"
 
 # Enable PCIe patches.
 SRC_URI:append = " \

@@ -20,6 +20,7 @@ v4 match data.
 Use the pcs_intr/serdes_reset resource names for the automotive XPCS.
 The automotive nord-gearvm.dtsi Ethernet node uses qcom,sa8797p-ethqos.
 
+Signed-off-by: Jichao <jichzhu@qti.qualcomm.com>
 ---
  .../net/pcs/qcom,sa8797p-xpcs-auto.yaml       |   6 +-
  .../devicetree/bindings/net/qcom,ethqos.yaml  |  47 ++-
@@ -107,8 +108,8 @@ index 0035bbd9ab7d..dddf66ac1ee0 100644
 +          maxItems: 2
 +        power-domain-names:
 +          items:
-+            - const: power_core
-+            - const: power_mdio
++            - const: core
++            - const: mdio
        required:
          - power-domains
 +        - power-domain-names
@@ -237,8 +238,8 @@ index 02a0699d9879..9468badc7126 100644
 +};
 +
 +static const char * const emac_v4_0_0_scmi_pd_names[] = {
-+	"power_core",
-+	"power_mdio",
++	"core",
++	"mdio",
 +};
 +
 +static const struct ethqos_emac_driver_data emac_v4_0_0_scmi_data = {
@@ -264,8 +265,8 @@ index 02a0699d9879..9468badc7126 100644
  };
  
 +static const char * const emac_v6_6_0_pd_names[] = {
-+	"power_core",
-+	"power_mdio",
++	"core",
++	"mdio",
 +};
 +
 +static const u8 nord_vdma_tc_map[] = {
@@ -456,12 +457,12 @@ index 02a0699d9879..9468badc7126 100644
  }
  
 -/* GearVM MAC-side SCMI performance domains. Named distinctly from the
-- * SerDes PHY's own "perf_serdes"/"perf_5g_serdes" domains so the MAC and
+- * SerDes PHY's own "serdes"/"serdes-5g" domains so the MAC and
 - * PHY SCMI lifecycles stay independent.
 - */
 -static const char * const ethqos_mac_pd_names[] = {
--	"power_core",
--	"power_mdio",
+-	"core",
+-	"mdio",
 -};
 -
 -static const struct dev_pm_domain_attach_data ethqos_mac_pd_data = {

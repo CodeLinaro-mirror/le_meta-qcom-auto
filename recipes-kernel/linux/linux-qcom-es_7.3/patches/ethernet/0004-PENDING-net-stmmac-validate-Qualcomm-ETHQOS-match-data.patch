@@ -1,9 +1,13 @@
 From a3a3317ccc13f2abfa85ba65b598c0804bf32236 Mon Sep 17 00:00:00 2001
-From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+From: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
 Date: Thu, 5 Nov 2026 01:03:22 +0800
 Subject: [PATCH] PENDING: net: stmmac: validate Qualcomm ETHQOS match data
 
-Reject an ETHQOS device without match data before dereferencing its driver data.
+Reject an ETHQOS device without match data before dereferencing its
+driver data.
+
+Signed-off-by: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
+Signed-off-by: Jichao <jichzhu@qti.qualcomm.com>
 ---
  drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c | 3 +++
  1 file changed, 3 insertions(+)

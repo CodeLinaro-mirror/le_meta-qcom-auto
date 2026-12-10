@@ -1,9 +1,14 @@
 From 5ee657db5e18da8d177176c90f760255ae3ede46 Mon Sep 17 00:00:00 2001
-From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+From: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
 Date: Thu, 5 Nov 2026 01:03:02 +0800
 Subject: [PATCH] PENDING: net: stmmac: enable DW25GMAC MMC counters
 
-Add the DW25GMAC MMC control operation and enable direct register channel mode for the 25G core while reusing the existing XGMAC counter layout.
+Add the DW25GMAC MMC control operation and enable direct register
+channel mode for the 25G core while reusing the existing XGMAC counter
+layout.
+
+Signed-off-by: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
+Signed-off-by: Jichao <jichzhu@qti.qualcomm.com>
 ---
  drivers/net/ethernet/stmicro/stmmac/hwif.c        |  2 +-
  drivers/net/ethernet/stmicro/stmmac/mmc.h         |  2 ++

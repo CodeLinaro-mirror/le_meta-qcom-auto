@@ -1,20 +1,22 @@
-From f9fa354db0495f9b15878c054cc88e33de630f18 Mon Sep 17 00:00:00 2001
-From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+From 8f463d43fa00ea35ba9ce8b1d53b8015d477f3dc Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
 Date: Thu, 5 Nov 2026 11:51:59 +0800
-Subject: [PATCH] PENDING: net: stmmac: relocate DWXGMAC PPS registers and
- enable MTL RX overflow interrupt
+Subject: [PATCH] PENDING: net: stmmac: relocate DWXGMAC PPS registers
 
-Describe the relocated PPS register block in struct dwxgmac_addrs and use it when programming flexible PPS outputs, pass the stmmac_priv to the flexible PPS callback so the relocated addresses are reachable, and enable the MTL RX overflow interrupt when configuring the RX queue mode.
+Describe the relocated PPS register block in struct dwxgmac_addrs and
+use it when programming flexible PPS outputs, and pass the stmmac_priv
+to the flexible PPS callback so the relocated addresses are reachable.
 
+Signed-off-by: Sagar Cheluvegowda <scheluve@qti.qualcomm.com>
+Signed-off-by: Jichao <jichzhu@qti.qualcomm.com>
 ---
  drivers/net/ethernet/stmicro/stmmac/dwmac5.c  |  3 ++-
  drivers/net/ethernet/stmicro/stmmac/dwmac5.h  |  3 ++-
  .../net/ethernet/stmicro/stmmac/dwxgmac2.h    | 19 +++++++++++++-----
  .../ethernet/stmicro/stmmac/dwxgmac2_core.c   | 20 ++++++++++---------
- .../ethernet/stmicro/stmmac/dwxgmac2_dma.c    |  4 ++++
  drivers/net/ethernet/stmicro/stmmac/hwif.h    |  5 +++--
  include/linux/stmmac.h                        |  2 ++
- 7 files changed, 38 insertions(+), 18 deletions(-)
+ 6 files changed, 34 insertions(+), 18 deletions(-)
 
 diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac5.c b/drivers/net/ethernet/stmicro/stmmac/dwmac5.c
 index f1bb981cab7c..4d30edc96ac8 100644
@@ -159,23 +161,8 @@ index 42e17939250d..d2813436979c 100644
  	return 0;
  }
  
-diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
-index b7e27d24f454..9d4343363252 100644
---- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
-+++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_dma.c
-@@ -188,6 +188,10 @@ static void dwxgmac2_dma_rx_mode(struct stmmac_priv *priv, void __iomem *ioaddr,
- 	}
- 
- 	writel(value, ioaddr + XGMAC_MTL_RXQ_OPMODE(addrs, channel));
-+
-+	/* Enable MTL RX overflow */
-+	value = readl(ioaddr + XGMAC_MTL_QINTEN(addrs, channel));
-+	writel(value | XGMAC_RXOIE, ioaddr + XGMAC_MTL_QINTEN(addrs, channel));
- }
- 
- static void dwxgmac2_dma_tx_mode(struct stmmac_priv *priv, void __iomem *ioaddr,
 diff --git a/drivers/net/ethernet/stmicro/stmmac/hwif.h b/drivers/net/ethernet/stmicro/stmmac/hwif.h
-index 5dcbee271e54..4e886060cfbf 100644
+index ba90c652bca3..025f30b6aff5 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/hwif.h
 +++ b/drivers/net/ethernet/stmicro/stmmac/hwif.h
 @@ -388,7 +388,8 @@ struct stmmac_ops {

@@ -19,6 +19,7 @@ into the driver are only the defaults for platforms that do not.
 - Add the missing SDCC DDR_CONFIG, DLL_CONFIG2 and USR_CTL values to the
   Nord POR table.
 
+Signed-off-by: Jichao <jichzhu@qti.qualcomm.com>
 ---
  .../net/ethernet/stmicro/stmmac/dw25gmac.c    |  12 +-
  .../stmicro/stmmac/dwmac-qcom-ethqos.c        | 138 ++++++++++++++++++
