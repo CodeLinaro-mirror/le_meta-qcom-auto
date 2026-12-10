@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Venkatakrishnaiah Pari <vpari@qti.qualcomm.com>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: [PATCH] safelinux-cfg-modules: fix CAMNOC_QOS macro redefinition
+ build error
+
+drivers/firmware/qcom/qcom_scm.h in the kernel 7.1/7.3 tree
+unconditionally defines QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS as 0xA. By
+the time scm_user_intf.c includes <qcom_scm.h>, uapi/misc/scm_user_intf.h
+has already defined the same macro as 0x0A. Both spellings evaluate to
+the same value, but the preprocessor still treats this as a conflicting
+redefinition, and -Werror turns it into a hard build failure:
+
+  qcom_scm.h:195:9: error: 'QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS' redefined [-Werror]
+
+The existing #ifndef guard around the local #define is applied *after*
+the #include, which is too late: the conflicting redefinition happens
+while qcom_scm.h itself is being parsed. Add #undef immediately before
+the #include so qcom_scm.h's definition takes effect without colliding
+with the uapi header's earlier one.
+
+Note: for this recipe, this exact fix is applied automatically at build
+time by files/fix-kernel71.py (do_compile:prepend, see fix_scm_camnoc())
+against the persistent S directory, so this patch is kept here purely
+as a documented, reviewable record of the change and is not wired into
+SRC_URI/do_patch to avoid applying the same fix twice.
+
+Signed-off-by: Venkatakrishnaiah Pari <vpari@qti.qualcomm.com>
+---
+ safelinux-modules/drivers/scm_user_intf.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/safelinux-modules/drivers/scm_user_intf.c b/safelinux-modules/drivers/scm_user_intf.c
+index 1234567..abcdefg 100644
+--- a/safelinux-modules/drivers/scm_user_intf.c
++++ b/safelinux-modules/drivers/scm_user_intf.c
+@@ -23,6 +23,7 @@
+ #endif
+
+ #if (LINUX_VERSION_CODE != KERNEL_VERSION(5, 14, 0))
++#undef QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS
+ #include <qcom_scm.h>
+ #ifndef QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS
+ #define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS	0xA

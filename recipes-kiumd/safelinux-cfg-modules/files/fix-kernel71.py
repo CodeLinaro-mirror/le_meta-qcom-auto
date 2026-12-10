@@ -68,12 +68,16 @@ patch(f'{src}/drivers/scm_user_intf.c', fix_scm)
 # The issue: kernel qcom_scm.h defines QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS 0xA
 # Our header also defines it 0x0A — same value, different form. Just undef ours.
 def fix_scm_h(txt):
-    return txt.replace(
-        '#define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS       0x0A',
+    replacement = (
         '/* kernel 7.1: defined in qcom_scm.h — use undef to avoid conflict */\n'
         '#undef QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS\n'
         '#define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS       0x0A\n'
         '#define AVOID_CAMNOC_REDEF 1')
+    if replacement in txt:
+        return txt
+    return txt.replace(
+        '#define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS       0x0A',
+        replacement)
 
 patch(f'{src}/include/uapi/misc/scm_user_intf.h', fix_scm_h)
 
@@ -87,15 +91,25 @@ def fix_io_mem(txt):
 
 patch(f'{src}/drivers/qcom_io_mem.c', fix_io_mem)
 
-# 8. scm_user_intf.c: QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS is defined in
-# qcom_scm_addon.c (not a header), so it's not available via #include.
-# Add a local #define after the kernel scm.h inclusion.
+# 8. scm_user_intf.c: the kernel's drivers/firmware/qcom/qcom_scm.h defines
+# QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS unconditionally as 0xA, which collides
+# with uapi/misc/scm_user_intf.h's own 0x0A (same value, different hex
+# spelling) already in effect by the time <qcom_scm.h> is included here —
+# -Werror=redefined turns that into a hard build failure. Undef it right
+# before the include so qcom_scm.h's definition applies without conflict;
+# an ifndef guard *after* the include (the previous approach) is too late,
+# since the conflicting redefinition happens while parsing <qcom_scm.h>
+# itself. Each insertion is idempotent so repeat do_compile runs against
+# the persistent S directory don't keep stacking copies.
 def fix_scm_camnoc(txt):
-    # Add define right after the <qcom_scm.h> include if not already defined
-    define = '#ifndef QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS\n#define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS\t0xA\n#endif\n'
-    return re.sub(
-        r'(#include <qcom_scm\.h>\n)',
-        r'\1' + define,
-        txt)
+    before = '#undef QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS\n#include <qcom_scm.h>\n'
+    if '#include <qcom_scm.h>\n' in txt and before not in txt:
+        txt = txt.replace('#include <qcom_scm.h>\n', before)
+
+    after = '#ifndef QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS\n#define QCOM_SCM_CAMERA_UPDATE_CAMNOC_QOS\t0xA\n#endif\n'
+    if before in txt and after not in txt:
+        txt = txt.replace(before, before + after)
+
+    return txt
 
 patch(f'{src}/drivers/scm_user_intf.c', fix_scm_camnoc)
