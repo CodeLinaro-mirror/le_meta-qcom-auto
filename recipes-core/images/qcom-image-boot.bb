@@ -25,6 +25,7 @@ NORD_BASE_DTB ?= "nord-ride.dtb"
 NORD_COMMON_OVERLAYS ?= "nord-ride_overlay.dtbo sa8797p-mm-vfio.dtbo sa8797p_audiolite_common.dtbo"
 NORD_VARIANT_OVERLAYS ?= "nord-ride-safe.dtbo nord-ride-non-safe-ivi.dtbo nord-ride-pcie-ep.dtbo nord-rrd.dtbo"
 NORD_DDR_OVERLAYS ?= "nord-ddr-32gb_overlay.dtbo nord-ddr-48gb_overlay.dtbo nord-ddr-64gb_overlay.dtbo"
+NORD_RRD_VARIANTS ?= "nord-rrd.dtbo"
 do_make_dtb() {
     local stage="${UNPACKDIR}/nord-dtb-merge"
     rm -rf "${stage}"
@@ -66,7 +67,13 @@ do_make_dtb() {
                 continue
             fi
         fi
-        ovls=$(sort_dtbos_by_dep "${base_dtb}" ${common} ${set} | tr '\n' ' ')
+        vcommon="${common}"
+        for rrd in ${NORD_RRD_VARIANTS}; do
+            if [ "$v" = "$rrd" ]; then
+                vcommon=$(echo "${common}" | sed -e 's#/sa8797p-mm-vfio\.dtbo#/sa8797p-mm-vfio-rrd.dtbo#')
+            fi
+        done
+        ovls=$(sort_dtbos_by_dep "${base_dtb}" ${vcommon} ${set} | tr '\n' ' ')
         out="${stage}/inter/nord-${vlabel}.dtb"
         if [ -n "${ovls## }" ]; then
             fdtoverlay -i "${base_dtb}" -o "${out}" -v ${ovls}
