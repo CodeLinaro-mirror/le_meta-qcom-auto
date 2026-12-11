@@ -4,20 +4,22 @@ Date: Wed, 2 Jul 2026 00:00:00 -0700
 Subject: [PATCH] qcom_scm: add qcom_scm compat helpers for OOT modules
 
 Minimal subset of the QLI-2.0 qcom_scm_addon patch: adds only
-qcom_scm_set_vmid_by_word() and camera CAMNOC QoS support needed by OOT
-modules, plus the gunyah VFIO container DMA-owner relaxation. The full
-qcom_scm_addon.c/.h is not carried because most addon APIs are not needed for
-this target.
+qcom_scm_set_vmid_by_word(), camera CAMNOC QoS support and the DDR
+bandwidth profiler SCM call (qcom_scm_ddrbw_profiler(), SVC_INFO /
+BW_PROF_ID 0x07) needed by OOT modules, plus the gunyah VFIO container
+DMA-owner relaxation. The full qcom_scm_addon.c/.h is not carried because
+most addon APIs are not needed for this target.
 
 Signed-off-by: Venkatakrishnaiah Pari <vpari@qti.qualcomm.com>
+Signed-off-by: Darshan Belanke <dbelanke@qti.qualcomm.com>
 
 Upstream-Status: Inappropriate
 ---
 diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
-index 38feefda7dd0..6ee5d32d5ac7 100644
+index 3eaa4c9ccf3c..36224878a44c 100644
 --- a/drivers/firmware/qcom/qcom_scm.c
 +++ b/drivers/firmware/qcom/qcom_scm.c
-@@ -1313,6 +1313,61 @@ int qcom_scm_mem_protect_video_var(u32 cp_start, u32 cp_size,
+@@ -1303,6 +1303,89 @@ int qcom_scm_mem_protect_video_var(u32 cp_start, u32 cp_size,
  }
  EXPORT_SYMBOL_GPL(qcom_scm_mem_protect_video_var);
  
@@ -76,9 +78,49 @@ index 38feefda7dd0..6ee5d32d5ac7 100644
 +}
 +EXPORT_SYMBOL_GPL(qcom_scm_camera_update_camnoc_qos);
 +
++/**
++ * qcom_scm_ddrbw_profiler() - Issue a DDR bandwidth profiler request to TZ
++ * @in_buf: physical address of the request buffer
++ * @in_buf_size: size of the request buffer
++ * @out_buf: physical address of the response buffer
++ * @out_buf_size: size of the response buffer
++ *
++ * Both buffers must be shared with TZ (e.g. allocated from a qcom_tzmem pool).
++ */
++int qcom_scm_ddrbw_profiler(phys_addr_t in_buf, size_t in_buf_size,
++			    phys_addr_t out_buf, size_t out_buf_size)
++{
++	struct qcom_scm_desc desc = {
++		.svc = QCOM_SCM_SVC_INFO,
++		.cmd = QCOM_SCM_INFO_BW_PROF_ID,
++		.owner = ARM_SMCCC_OWNER_SIP,
++		.args[0] = in_buf,
++		.args[1] = in_buf_size,
++		.args[2] = out_buf,
++		.args[3] = out_buf_size,
++		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
++					 QCOM_SCM_RW, QCOM_SCM_VAL),
++	};
++
++	return qcom_scm_call(__scm ? __scm->dev : NULL, &desc, NULL);
++}
++EXPORT_SYMBOL_GPL(qcom_scm_ddrbw_profiler);
++
  static int __qcom_scm_assign_mem(struct device *dev, phys_addr_t mem_region,
  				 size_t mem_sz, phys_addr_t src, size_t src_sz,
  				 phys_addr_t dest, size_t dest_sz)
+diff --git a/drivers/firmware/qcom/qcom_scm.h b/drivers/firmware/qcom/qcom_scm.h
+index cf90a565fdfb..1a22059e1261 100644
+--- a/drivers/firmware/qcom/qcom_scm.h
++++ b/drivers/firmware/qcom/qcom_scm.h
+@@ -113,6 +113,7 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
+ 
+ #define QCOM_SCM_SVC_INFO		0x06
+ #define QCOM_SCM_INFO_IS_CALL_AVAIL	0x01
++#define QCOM_SCM_INFO_BW_PROF_ID	0x07
+ 
+ #define QCOM_SCM_SVC_MP				0x0c
+ #define QCOM_SCM_MP_RESTORE_SEC_CFG		0x02
 diff --git a/drivers/vfio/container.c b/drivers/vfio/container.c
 index 003281dbf8bc..ad1da1e598e4 100644
 --- a/drivers/vfio/container.c
@@ -109,10 +151,10 @@ index 003281dbf8bc..ad1da1e598e4 100644
  	group->container = NULL;
  	group->container_users = 0;
 diff --git a/include/linux/firmware/qcom/qcom_scm.h b/include/linux/firmware/qcom/qcom_scm.h
-index d84b5eb6870c..257e39bcdd31 100644
+index 5747bd191bf1..f052f7329f57 100644
 --- a/include/linux/firmware/qcom/qcom_scm.h
 +++ b/include/linux/firmware/qcom/qcom_scm.h
-@@ -60,10 +60,23 @@ enum qcom_scm_ice_cipher {
+@@ -58,10 +58,25 @@ enum qcom_scm_ice_cipher {
  #define QCOM_SCM_PERM_EXEC       0x1
  #define QCOM_SCM_PERM_RW (QCOM_SCM_PERM_READ | QCOM_SCM_PERM_WRITE)
  #define QCOM_SCM_PERM_RWX (QCOM_SCM_PERM_RW | QCOM_SCM_PERM_EXEC)
@@ -133,6 +175,8 @@ index d84b5eb6870c..257e39bcdd31 100644
 +extern void qcom_scm_set_vmid_by_word(u64 *srcvm, int vmid);
 +int qcom_scm_camera_update_camnoc_qos(u32 use_case_id, u32 qos_cnt,
 +				      struct qcom_scm_camera_qos *scm_buf);
++int qcom_scm_ddrbw_profiler(phys_addr_t in_buf, size_t in_buf_size,
++			    phys_addr_t out_buf, size_t out_buf_size);
  int qcom_scm_set_warm_boot_addr(void *entry);
  void qcom_scm_cpu_power_down(u32 flags);
  int qcom_scm_set_remote_state(u32 state, u32 id);
