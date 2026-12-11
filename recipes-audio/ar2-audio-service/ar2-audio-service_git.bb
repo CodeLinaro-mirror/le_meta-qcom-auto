@@ -6,6 +6,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/${LICENSE};md5=7a434440b651f4a4
 
 DEPENDS += "audio-log-util agm ar-dev-plugin ar-audio-service-utils audio-device-manager ar-osal"
 DEPENDS += "glib-2.0 libkiumd libglink-client libglink-core fastrpc libpil-client systemd bootkpi-logging power-utils powercyclemgr"
+DEPENDS += "qlf-client"
 
 SRC_URI = "${PATH_TO_REPO}/vendor/qcom/opensource/audio-ar-service/.git;protocol=${PROTO};destsuffix=vendor/qcom/opensource/audio-ar-service;usehead=1"
 SRCREV = "${AUTOREV}"
@@ -35,9 +36,10 @@ FILES:${PN} += "\
     ${systemd_system_unitdir}/sleep-notify@*.service.d/* \
 "
 
-EXTRA_OECMAKE:append:gen5 = " -DENABLE_TARGET=gen5 -DPLATFORM_LY=ON"
+EXTRA_OECMAKE:append:gen5 = " -DENABLE_TARGET=gen5 -DPLATFORM_LY=ON -DENABLE_QLF=1"
+PACKAGE_ARCH = "${MACHINE_ARCH}"
 
-RDEPENDS:${PN} += "libkiumd ssr-rm pil-rm glink-service-lrm fastrpc-rm diagservice"
+RDEPENDS:${PN} += "agm libkiumd ssr-rm pil-rm glink-service-lrm fastrpc-rm diagservice qlf-client"
 
 SOLIBS = ".so"
 FILES_SOLIBSDEV = ""
