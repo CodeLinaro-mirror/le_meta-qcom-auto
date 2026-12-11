@@ -4,7 +4,7 @@ SRC_URI:append = " \
              file://power-switch.rules \
              file://0036-systemd-journald-optimize-kmsg-reading-performance.patch \
              file://0001-systemd-udev-trigger-delay-1s-for-better-bootkpi.patch \
-             ${@bb.utils.contains('MACHINE_FEATURES', 'early-ramdisk-init', 'file://0001-systemd-add-vfio-script-wait-in-systemd-init-process.patch', '', d)} \
+             ${@bb.utils.contains('MACHINE_FEATURES', 'early-ramdisk-init', bb.utils.contains('MACHINE_FEATURES', 'qti-umd', 'file://0001-systemd-add-vfio-script-wait-in-systemd-init-process.patch', '', d), '', d)} \
              ${@bb.utils.contains_any('MACHINE_FEATURES', 'qti-umd', '', 'file://qti_sleep.sh', d)} \
              ${@bb.utils.contains('MACHINE_FEATURES', 'qti-umd', 'file://0037-systemd-Add-wdt_ping-in-dispatch_runqueue.patch', '', d)} \
              ${@bb.utils.contains('DISTRO_FEATURES', 'qti-rumi', 'file://0031-udev-trigger-only-enable-must-part-while-leave-other.patch', '', d)} \
@@ -15,7 +15,7 @@ SRC_URI:append = " \
              ${@bb.utils.contains('MACHINE_FEATURES', 'qti-umd', 'file://0001-systemd-Remove-systemd-watchdog-ping-condition.patch', '', d)} \
              file://0001-systemd-sleep-ping-watchdog-before-writing-suspend-s.patch \
              file://0001-systemd-add-restorecon-operation.patch \
-             ${@bb.utils.contains('MACHINE_FEATURES', 'early-ramdisk-init', 'file://0001-systemd-add-i2c-module-wait-in-systemd-init-process.patch', '', d)} \
+             ${@bb.utils.contains('MACHINE_FEATURES', 'early-ramdisk-init', bb.utils.contains('MACHINE_FEATURES', 'qti-umd', 'file://0001-systemd-add-i2c-module-wait-in-systemd-init-process.patch', '', d), '', d)} \
 "
 
 SRC_URI:append:sa7255 = " \
