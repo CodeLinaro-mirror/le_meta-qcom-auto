@@ -1,0 +1,29 @@
+From b5f6725396ac86ca58ec1194191f412c3d19d66f Mon Sep 17 00:00:00 2001
+From: Shazad Hussain <shazhuss@qti.qualcomm.com>
+Date: Wed, 2 Dec 2026 11:08:50 +0530
+Subject: [PATCH 15/21] FROMLIST: phy: snps-eusb2: Set PHY type for Synopsys
+ eUSB2 PHY
+
+Assign PHY_TYPE_USB_EUSB2 to the PHY during probe so that consumers
+can identify this PHY type.
+
+Signed-off-by: Faisal Hassan <faisal.hassan@oss.qualcomm.com>
+---
+ drivers/phy/phy-snps-eusb2.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/phy/phy-snps-eusb2.c b/drivers/phy/phy-snps-eusb2.c
+index 78773a3a8c26..2b8afbae1ad4 100644
+--- a/drivers/phy/phy-snps-eusb2.c
++++ b/drivers/phy/phy-snps-eusb2.c
+@@ -748,6 +748,7 @@ static int snps_eusb2_hsphy_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	phy_set_type(generic_phy, PHY_TYPE_EUSB2);
++	generic_phy->attrs.type = PHY_TYPE_USB_EUSB2;
+ 
+ 	dev_set_drvdata(dev, phy);
+ 	phy_set_drvdata(generic_phy, phy);
+-- 
+2.34.1
+

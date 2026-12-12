@@ -1,0 +1,594 @@
+From ef1c4dba90c9b81421088c87b9988eeda62c148e Mon Sep 17 00:00:00 2001
+From: Jichao <jichzhu@qti.qualcomm.com>
+Date: Thu, 5 Nov 2026 13:58:54 +0800
+Subject: [PATCH] PENDING: net: stmmac: qcom-ethqos: restore HLOS/SCMI setup
+ split and SCMI suspend/resume
+
+Split the probe into ethqos_hlos_setup() (kernel-managed clocks, used by
+the embedded qcom,nord-ethqos and the other SoCs) and ethqos_scmi_setup()
+(firmware-managed SCMI power domains) selected through match data, instead
+of auto-detecting on power-domain-names.
+
+Add the qcom,sa8797p-ethqos compatible for the SCMI-managed instance and
+the SCMI init/suspend/resume callbacks, which keep the MAC wrapper
+loopback/functional clock configured and gate the interrupt while the
+power domains are owned by firmware.
+
+Route qcom,sa8775p-ethqos and qcom,sa8620p-ethqos to the SCMI-managed
+v4 match data.
+
+Use the pcs_intr/serdes_reset resource names for the automotive XPCS.
+The automotive nord-gearvm.dtsi Ethernet node uses qcom,sa8797p-ethqos.
+
+---
+ .../net/pcs/qcom,sa8797p-xpcs-auto.yaml       |   6 +-
+ .../devicetree/bindings/net/qcom,ethqos.yaml  |  47 ++-
+ .../stmicro/stmmac/dwmac-qcom-ethqos.c        | 311 +++++++++++++-----
+ 3 files changed, 276 insertions(+), 88 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/net/pcs/qcom,sa8797p-xpcs-auto.yaml b/Documentation/devicetree/bindings/net/pcs/qcom,sa8797p-xpcs-auto.yaml
+index 9af589c6c31f..aa1ad2082640 100644
+--- a/Documentation/devicetree/bindings/net/pcs/qcom,sa8797p-xpcs-auto.yaml
++++ b/Documentation/devicetree/bindings/net/pcs/qcom,sa8797p-xpcs-auto.yaml
+@@ -32,10 +32,10 @@ properties:
+   interrupt-names:
+     oneOf:
+       - items:
+-          - const: pcs
++          - const: pcs_intr
+           - const: sfty
+       - items:
+-          - enum: [ pcs, sfty ]
++          - enum: [ pcs_intr, sfty ]
+         maxItems: 1
+ 
+   resets:
+@@ -44,7 +44,7 @@ properties:
+       Optional SCMI reset used to recover the SerDes after a PCS link failure.
+ 
+   reset-names:
+-    const: serdes
++    const: serdes_reset
+ 
+ required:
+   - compatible
+diff --git a/Documentation/devicetree/bindings/net/qcom,ethqos.yaml b/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
+index 0035bbd9ab7d..dddf66ac1ee0 100644
+--- a/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
++++ b/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
+@@ -31,6 +31,7 @@ properties:
+       - enum:
+           - qcom,qcs404-ethqos
+           - qcom,nord-ethqos
++          - qcom,sa8620p-ethqos
+           - qcom,sa8775p-ethqos
+           - qcom,sc8280xp-ethqos
+           - qcom,shikra-ethqos
+@@ -153,16 +154,14 @@ required:
+ allOf:
+   - $ref: snps,dwmac.yaml#
+ 
+-  # SCMI-managed (GearVM) instances declare power-domain-names and do not
+-  # expose the ordinary clock tree.
++  # SCMI-managed (GearVM) instances do not expose the ordinary clock tree.
+   - if:
+-      properties:
+-        compatible:
+-          contains:
+-            const: qcom,nord-ethqos
+-      required:
+-        - power-domain-names
+-    else:
++      not:
++        properties:
++          compatible:
++            contains:
++              const: qcom,sa8797p-ethqos
++    then:
+       required:
+         - clocks
+         - clock-names
+@@ -197,8 +196,34 @@ allOf:
+         iommus:
+           minItems: 10
+           maxItems: 10
++
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: qcom,sa8797p-ethqos
++    then:
++      properties:
++        iommus:
++          minItems: 10
++          maxItems: 10
++        power-domains:
++          maxItems: 2
++        power-domain-names:
++          items:
++            - const: power_core
++            - const: power_mdio
+       required:
+         - power-domains
++        - power-domain-names
++
++  - if:
++      properties:
++        compatible:
++          contains:
++            enum:
++              - qcom,nord-ethqos
++              - qcom,sa8797p-ethqos
+     else:
+       properties:
+         iommus:
+@@ -234,7 +259,9 @@ allOf:
+           - properties:
+               compatible:
+                 contains:
+-                  const: qcom,nord-ethqos
++                  enum:
++                    - qcom,nord-ethqos
++                    - qcom,sa8797p-ethqos
+     then:
+       properties:
+         clocks:
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
+index 02a0699d9879..9468badc7126 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-qcom-ethqos.c
+@@ -144,6 +144,11 @@ struct ethqos_emac_driver_data {
+ 	unsigned long axi_clk_rate;
+ 	struct dwmac4_addrs dwmac4_addrs;
+ 	bool needs_sgmii_loopback;
++	/* SCMI power domain names to attach (only used by ethqos_scmi_setup) */
++	const char *const *pd_names;
++	unsigned int num_pd_names;
++	int (*setup)(struct qcom_ethqos *ethqos,
++		     struct plat_stmmacenet_data *plat_dat);
+ 	const struct ethqos_noc_clk_cfg *noc_clk_cfg;
+ 	unsigned int num_noc_clks;
+ 	struct dwxgmac_addrs dwxgmac_addrs;
+@@ -168,6 +173,7 @@ struct qcom_ethqos {
+ 	bool has_emac_ge_3;
+ 	bool needs_sgmii_loopback;
+ 	struct dev_pm_domain_list *pds;
++	const struct ethqos_emac_driver_data *data;
+ 	struct clk_bulk_data noc_clks[ETHQOS_MAX_NOC_CLKS];
+ 	unsigned long noc_clk_rates[ETHQOS_MAX_NOC_CLKS];
+ 	int num_noc_clks;
+@@ -271,6 +277,11 @@ qcom_ethqos_set_sgmii_loopback(struct qcom_ethqos *ethqos, bool enable)
+ 		      EMAC_WRAPPER_SGMII_PHY_CNTRL1);
+ }
+ 
++static int ethqos_hlos_setup(struct qcom_ethqos *ethqos,
++			     struct plat_stmmacenet_data *plat_dat);
++static int ethqos_scmi_setup(struct qcom_ethqos *ethqos,
++			     struct plat_stmmacenet_data *plat_dat);
++
+ static void
+ qcom_ethqos_set_sgmii_loopback_nord(struct qcom_ethqos *ethqos, bool enable)
+ {
+@@ -300,6 +311,7 @@ static const struct ethqos_emac_driver_data emac_v2_3_0_data = {
+ 	.rgmii_config_loopback_en = true,
+ 	.has_emac_ge_3 = false,
+ 	.core_type = DWMAC_CORE_GMAC4,
++	.setup = ethqos_hlos_setup,
+ };
+ 
+ static const struct ethqos_emac_por emac_v2_1_0_por[] = {
+@@ -317,6 +329,7 @@ static const struct ethqos_emac_driver_data emac_v2_1_0_data = {
+ 	.rgmii_config_loopback_en = false,
+ 	.has_emac_ge_3 = false,
+ 	.core_type = DWMAC_CORE_GMAC4,
++	.setup = ethqos_hlos_setup,
+ };
+ 
+ static const struct ethqos_emac_por emac_v3_0_0_por[] = {
+@@ -334,6 +347,7 @@ static const struct ethqos_emac_driver_data emac_v3_0_0_data = {
+ 	.rgmii_config_loopback_en = false,
+ 	.has_emac_ge_3 = true,
+ 	.core_type = DWMAC_CORE_GMAC4,
++	.setup = ethqos_hlos_setup,
+ 	.dwmac4_addrs = {
+ 		.dma_chan = 0x00008100,
+ 		.dma_chan_offset = 0x1000,
+@@ -361,6 +375,16 @@ static const struct ethqos_emac_por emac_v4_0_0_por[] = {
+ 	{ .offset = RGMII_IO_MACRO_CONFIG2,	.value = 0x00002060 },
+ };
+ 
++static const struct ethqos_emac_por emac_v6_6_0_por[] = {
++	{ .offset = RGMII_IO_MACRO_CONFIG,	.value = 0xC04D03 },
++	{ .offset = SDCC_HC_REG_DLL_CONFIG,	.value = 0x2004642C },
++	{ .offset = SDCC_HC_REG_DDR_CONFIG,	.value = 0x80040800 },
++	{ .offset = SDCC_HC_REG_DLL_CONFIG2,	.value = 0x00200000 },
++	{ .offset = SDCC_USR_CTL,		.value = 0x00010800 },
++	{ .offset = RGMII_IO_MACRO_CONFIG2,	.value = 0x222060},
++	{ .offset = RGMII_IO_MACRO_SCRATCH_2, .value = 0x4c },
++};
++
+ static const struct ethqos_emac_driver_data emac_v4_0_0_data = {
+ 	.rgmii_por = emac_v4_0_0_por,
+ 	.num_rgmii_por = ARRAY_SIZE(emac_v4_0_0_por),
+@@ -371,7 +395,47 @@ static const struct ethqos_emac_driver_data emac_v4_0_0_data = {
+ 	.needs_sgmii_loopback = true,
+ 	.core_type = DWMAC_CORE_GMAC4,
+ 	.set_sgmii_loopback = qcom_ethqos_set_sgmii_loopback,
++	.setup = ethqos_hlos_setup,
++	.dma_addr_width = 36,
++	.ptp_clk_rate = 230400000,
++	.dwmac4_addrs = {
++		.dma_chan = 0x00008100,
++		.dma_chan_offset = 0x1000,
++		.mtl_chan = 0x00008000,
++		.mtl_chan_offset = 0x1000,
++		.mtl_ets_ctrl = 0x00008010,
++		.mtl_ets_ctrl_offset = 0x1000,
++		.mtl_txq_weight = 0x00008018,
++		.mtl_txq_weight_offset = 0x1000,
++		.mtl_send_slp_cred = 0x0000801c,
++		.mtl_send_slp_cred_offset = 0x1000,
++		.mtl_high_cred = 0x00008020,
++		.mtl_high_cred_offset = 0x1000,
++		.mtl_low_cred = 0x00008024,
++		.mtl_low_cred_offset = 0x1000,
++	},
++};
++
++static const char * const emac_v4_0_0_scmi_pd_names[] = {
++	"power_core",
++	"power_mdio",
++};
++
++static const struct ethqos_emac_driver_data emac_v4_0_0_scmi_data = {
++	.rgmii_por = emac_v4_0_0_por,
++	.num_rgmii_por = ARRAY_SIZE(emac_v4_0_0_por),
++	.rgmii_config_loopback_en = false,
++	.has_emac_ge_3 = true,
++	.link_clk_name = "phyaux",
++	.has_flags = STMMAC_FLAG_SPH_DISABLE,
++	.needs_sgmii_loopback = true,
++	.core_type = DWMAC_CORE_GMAC4,
++	.setup = ethqos_scmi_setup,
++	.set_sgmii_loopback = qcom_ethqos_set_sgmii_loopback,
+ 	.dma_addr_width = 36,
++	.ptp_clk_rate = 230400000,
++	.pd_names = emac_v4_0_0_scmi_pd_names,
++	.num_pd_names = ARRAY_SIZE(emac_v4_0_0_scmi_pd_names),
+ 	.dwmac4_addrs = {
+ 		.dma_chan = 0x00008100,
+ 		.dma_chan_offset = 0x1000,
+@@ -390,6 +454,46 @@ static const struct ethqos_emac_driver_data emac_v4_0_0_data = {
+ 	},
+ };
+ 
++static const char * const emac_v6_6_0_pd_names[] = {
++	"power_core",
++	"power_mdio",
++};
++
++static const u8 nord_vdma_tc_map[] = {
++	0, 1, 2, 3, 4, 5, 6, 6, 1, 2, 3, 4,
++};
++
++static const u8 nord_pdma_tc_map[] = {
++	0, 1, 2, 3, 4, 5, 6, 6, 6, 6, 7, 7,
++};
++
++static const struct ethqos_emac_driver_data emac_v6_6_0_data = {
++	.rgmii_por = emac_v6_6_0_por,
++	.num_rgmii_por = ARRAY_SIZE(emac_v6_6_0_por),
++	.dma_addr_width = 40,
++	.link_clk_name = "phyaux",
++	.core_type = DWMAC_CORE_25GMAC,
++	.set_sgmii_loopback = qcom_ethqos_set_sgmii_loopback_nord,
++	.vdma_tc_map = nord_vdma_tc_map,
++	.pdma_tc_map = nord_pdma_tc_map,
++	.dma_map_size = ARRAY_SIZE(nord_vdma_tc_map),
++	.axi_clk_rate = 380000000,
++	.ptp_clk_rate = 250000000,
++	.pd_names = emac_v6_6_0_pd_names,
++	.num_pd_names = ARRAY_SIZE(emac_v6_6_0_pd_names),
++	.setup = ethqos_scmi_setup,
++	.dwxgmac_addrs = {
++		.dma_even_chan_base = 0x00008500,
++		.dma_odd_chan_base  = 0x00008580,
++		.dma_chan_offset    = 0x00001000,
++		.mtl_chan_base      = 0x00008000,
++		.mtl_chan_offset    = 0x00001000,
++		.timestamp_base     = 0x00007000,
++		.pps_base           = 0x00007080,
++		.pps_offset         = 0x00000010,
++	},
++};
++
+ static const struct ethqos_noc_clk_cfg shikra_noc_clks[] = {
+ 	{ "axi-noc", 120000000 },
+ 	{ "pcie-tile-axi-noc", 120000000 },
+@@ -400,6 +504,7 @@ static const struct ethqos_emac_driver_data shikra_data = {
+ 	.dma_addr_width = 36,
+ 	.has_emac_ge_3 = true,
+ 	.core_type = DWMAC_CORE_GMAC4,
++	.setup = ethqos_hlos_setup,
+ 	.noc_clk_cfg = shikra_noc_clks,
+ 	.num_noc_clks = ARRAY_SIZE(shikra_noc_clks),
+ 	.rgmii_config_loopback_en = false,
+@@ -1009,6 +1114,57 @@ static int ethqos_mac_finish_serdes(struct net_device *ndev, void *priv,
+ 	return ret;
+ }
+ 
++static int qcom_ethqos_init(struct device *dev, void *prv)
++{
++	struct qcom_ethqos *ethqos = prv;
++
++	/* Enable functional clock to prevent DMA reset to timeout due
++	 * to lacking PHY clock after the hardware block has been power
++	 * cycled. The actual configuration will be adjusted once
++	 * ethqos_fix_mac_speed() is invoked.
++	 */
++	if (ethqos->set_sgmii_loopback)
++		ethqos->set_sgmii_loopback(ethqos, true);
++	ethqos_set_func_clk_en(ethqos);
++
++	return 0;
++}
++
++static int qcom_ethqos_suspend(struct device *dev, void *prv)
++{
++	struct net_device *ndev = dev_get_drvdata(dev);
++	struct stmmac_priv *priv = netdev_priv(ndev);
++	struct qcom_ethqos *ethqos = prv;
++
++	set_bit(STMMAC_DOWN, &priv->state);
++
++	if (priv->dev->irq > 0)
++		disable_irq(priv->dev->irq);
++
++	dev_dbg(&ethqos->pdev->dev, "Perf/power domain will turned off by SCMI framework.");
++
++	return 0;
++}
++
++static int qcom_ethqos_resume(struct device *dev, void *prv)
++{
++	struct net_device *ndev = dev_get_drvdata(dev);
++	struct stmmac_priv *priv = netdev_priv(ndev);
++	struct qcom_ethqos *ethqos = prv;
++	int ret;
++
++	ret = qcom_ethqos_init(dev, prv);
++
++	if (priv->dev->irq > 0)
++		enable_irq(priv->dev->irq);
++
++	dev_dbg(&ethqos->pdev->dev, "Perf/power domain will turned on by SCMI framework.");
++
++	clear_bit(STMMAC_DOWN, &priv->state);
++
++	return ret;
++}
++
+ static int ethqos_clks_config(void *priv, bool enabled)
+ {
+ 	struct qcom_ethqos *ethqos = priv;
+@@ -1283,6 +1439,78 @@ static int qcom_ethqos_init_noc_clks(struct qcom_ethqos *ethqos,
+ 	return devm_add_action_or_reset(dev, qcom_ethqos_noc_opp_cleanup, dev);
+ }
+ 
++static int ethqos_hlos_setup(struct qcom_ethqos *ethqos,
++			     struct plat_stmmacenet_data *plat_dat)
++{
++	struct device *dev = &ethqos->pdev->dev;
++	const struct ethqos_emac_driver_data *data = ethqos->data;
++	int ret;
++
++	if (data->num_noc_clks) {
++		ret = qcom_ethqos_init_noc_clks(ethqos, data);
++		if (ret)
++			return ret;
++	}
++
++	ethqos->link_clk = devm_clk_get_optional(dev, data->link_clk_name ?: "rgmii");
++	if (IS_ERR(ethqos->link_clk))
++		return dev_err_probe(dev, PTR_ERR(ethqos->link_clk),
++				     "Failed to get link_clk\n");
++
++	ethqos->eee_clk = devm_clk_get_optional(dev, "eee");
++	if (IS_ERR(ethqos->eee_clk))
++		return dev_err_probe(dev, PTR_ERR(ethqos->eee_clk),
++				     "Failed to get eee_clk\n");
++
++	plat_dat->clks_config = ethqos_clks_config;
++	plat_dat->set_clk_tx_rate = ethqos_set_clk_tx_rate;
++	plat_dat->dump_debug_regs = rgmii_dump;
++	plat_dat->ptp_clk_freq_config = ethqos_ptp_clk_freq_config;
++
++	ret = ethqos_clks_config(ethqos, true);
++	if (ret)
++		return ret;
++
++	ret = devm_add_action_or_reset(dev, ethqos_clks_disable, ethqos);
++	if (ret)
++		return ret;
++
++	ethqos_set_clk_tx_rate(ethqos, NULL, plat_dat->phy_interface,
++			       SPEED_10);
++
++	return 0;
++}
++
++static int ethqos_scmi_setup(struct qcom_ethqos *ethqos,
++			     struct plat_stmmacenet_data *plat_dat)
++{
++	const struct dev_pm_domain_attach_data pd_data = {
++		.pd_names     = ethqos->data->pd_names,
++		.num_pd_names = ethqos->data->num_pd_names,
++		.pd_flags     = PD_FLAG_DEV_LINK_ON,
++	};
++	struct device *dev = &ethqos->pdev->dev;
++	int ret;
++
++	ret = devm_pm_domain_attach_list(dev, &pd_data, &ethqos->pds);
++	if (ret < 0)
++		return dev_err_probe(dev, ret,
++				     "Failed to attach power domains\n");
++
++	/* Firmware owns the SerDes lane, clocks and AXI/AHB clocks via the
++	 * SCMI power domains above. The MAC wrapper is in the kernel's
++	 * register space: reconfigure the loopback / functional clock mux on
++	 * every init/resume so clk_rx_i toggles before the DMA engine is
++	 * reset.
++	 */
++	plat_dat->init    = qcom_ethqos_init;
++	plat_dat->suspend = qcom_ethqos_suspend;
++	plat_dat->resume  = qcom_ethqos_resume;
++	plat_dat->clks_config = ethqos_clks_config;
++
++	return 0;
++}
++
+ static int qcom_ethqos_auto_pcs_init(struct stmmac_priv *priv)
+ {
+ 	struct device_node *pcs_node;
+@@ -1330,21 +1558,6 @@ qcom_ethqos_select_pcs(struct stmmac_priv *priv, phy_interface_t interface)
+ 	return pcs;
+ }
+ 
+-/* GearVM MAC-side SCMI performance domains. Named distinctly from the
+- * SerDes PHY's own "perf_serdes"/"perf_5g_serdes" domains so the MAC and
+- * PHY SCMI lifecycles stay independent.
+- */
+-static const char * const ethqos_mac_pd_names[] = {
+-	"power_core",
+-	"power_mdio",
+-};
+-
+-static const struct dev_pm_domain_attach_data ethqos_mac_pd_data = {
+-	.pd_names     = ethqos_mac_pd_names,
+-	.num_pd_names = ARRAY_SIZE(ethqos_mac_pd_names),
+-	.pd_flags     = PD_FLAG_DEV_LINK_ON,
+-};
+-
+ static int qcom_ethqos_probe(struct platform_device *pdev)
+ {
+ 	struct device_node *np = pdev->dev.of_node;
+@@ -1366,8 +1579,6 @@ static int qcom_ethqos_probe(struct platform_device *pdev)
+ 				     "dt configuration failed\n");
+ 	}
+ 
+-	plat_dat->clks_config = ethqos_clks_config;
+-
+ 	ethqos = devm_kzalloc(dev, sizeof(*ethqos), GFP_KERNEL);
+ 	if (!ethqos)
+ 		return -ENOMEM;
+@@ -1431,47 +1642,12 @@ static int qcom_ethqos_probe(struct platform_device *pdev)
+ 	ethqos->needs_sgmii_loopback = data->needs_sgmii_loopback;
+ 	ethqos->set_sgmii_loopback = data->set_sgmii_loopback;
+ 
+-	if (data->num_noc_clks) {
+-		ret = qcom_ethqos_init_noc_clks(ethqos, data);
+-		if (ret)
+-			return ret;
+-	}
+-
+-	/* GearVM instances of this same compatible are SCMI-managed and
+-	 * don't expose the ordinary AHB/RGMII clock tree in DT, so these
+-	 * are optional here; clk_prepare_enable()/clk_disable_unprepare()
+-	 * are no-ops on a NULL clk.
+-	 */
+-	ethqos->link_clk = devm_clk_get_optional(dev, data->link_clk_name ?: "rgmii");
+-	if (IS_ERR(ethqos->link_clk))
+-		return dev_err_probe(dev, PTR_ERR(ethqos->link_clk),
+-				     "Failed to get link_clk\n");
++	ethqos->data = data;
+ 
+-	ethqos->eee_clk = devm_clk_get_optional(dev, "eee");
+-	if (IS_ERR(ethqos->eee_clk))
+-		return dev_err_probe(dev, PTR_ERR(ethqos->eee_clk),
+-				     "Failed to get eee_clk\n");
+-
+-	/* MAC-side SCMI performance domains for GearVM. Embedded instances
+-	 * of this same compatible have no power-domain-names and must not
+-	 * attempt the by-name lookup, which would fail for them.
+-	 */
+-	if (fwnode_property_present(dev_fwnode(dev), "power-domain-names")) {
+-		ret = devm_pm_domain_attach_list(dev, &ethqos_mac_pd_data,
+-						 &ethqos->pds);
+-		if (ret < 0)
+-			return dev_err_probe(dev, ret,
+-					     "Failed to attach MAC power domains\n");
+-		if (ret != ethqos_mac_pd_data.num_pd_names)
+-			return dev_err_probe(dev, -EINVAL,
+-					     "Unexpected number of MAC power domains\n");
+-	}
+-
+-	ret = ethqos_clks_config(ethqos, true);
+-	if (ret)
+-		return ret;
++	if (WARN_ON(!data->setup))
++		return -EINVAL;
+ 
+-	ret = devm_add_action_or_reset(dev, ethqos_clks_disable, ethqos);
++	ret = data->setup(ethqos, plat_dat);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -1480,13 +1656,6 @@ static int qcom_ethqos_probe(struct platform_device *pdev)
+ 		return dev_err_probe(dev, PTR_ERR(ethqos->serdes_phy),
+ 				     "Failed to get serdes phy\n");
+ 
+-	ethqos_set_clk_tx_rate(ethqos, NULL, plat_dat->phy_interface,
+-			       SPEED_10);
+-
+-	if (ethqos->set_sgmii_loopback)
+-		ethqos->set_sgmii_loopback(ethqos, true);
+-	ethqos_set_func_clk_en(ethqos);
+-
+ 	/* The clocks are controlled by firmware, so we don't know for certain
+ 	 * what clock rate is being used. Hardware documentation mentions that
+ 	 * the AHB slave clock will be in the range of 50 to 100MHz, which
+@@ -1494,9 +1663,6 @@ static int qcom_ethqos_probe(struct platform_device *pdev)
+ 	 */
+ 	plat_dat->clk_csr = STMMAC_CSR_60_100M;
+ 	plat_dat->bsp_priv = ethqos;
+-	plat_dat->set_clk_tx_rate = ethqos_set_clk_tx_rate;
+-	plat_dat->dump_debug_regs = rgmii_dump;
+-	plat_dat->ptp_clk_freq_config = ethqos_ptp_clk_freq_config;
+ 	plat_dat->core_type = data->core_type;
+ 
+ 	/* SCMI-managed instances have no stmmac_clk to derive the RX watchdog
+@@ -1557,6 +1723,7 @@ static const struct ethqos_emac_driver_data emac_nord_data = {
+ 	.dma_addr_width = 40,
+ 	.link_clk_name = "phyaux",
+ 	.core_type = DWMAC_CORE_25GMAC,
++	.setup = ethqos_hlos_setup,
+ 	.set_sgmii_loopback = qcom_ethqos_set_sgmii_loopback_nord,
+ 	.vdma_tc_map = nord_vdma_tc_map,
+ 	.pdma_tc_map = nord_pdma_tc_map,
+@@ -1578,7 +1745,9 @@ static const struct ethqos_emac_driver_data emac_nord_data = {
+ static const struct of_device_id qcom_ethqos_match[] = {
+ 	{ .compatible = "qcom,nord-ethqos",    .data = &emac_nord_data },
+ 	{ .compatible = "qcom,qcs404-ethqos",  .data = &emac_v2_3_0_data },
+-	{ .compatible = "qcom,sa8775p-ethqos", .data = &emac_v4_0_0_data},
++	{ .compatible = "qcom,sa8620p-ethqos", .data = &emac_v4_0_0_scmi_data},
++	{ .compatible = "qcom,sa8775p-ethqos", .data = &emac_v4_0_0_scmi_data},
++	{ .compatible = "qcom,sa8797p-ethqos", .data = &emac_v6_6_0_data},
+ 	{ .compatible = "qcom,sc8280xp-ethqos", .data = &emac_v3_0_0_data},
+ 	{ .compatible = "qcom,shikra-ethqos", .data = &shikra_data},
+ 	{ .compatible = "qcom,sm8150-ethqos", .data = &emac_v2_1_0_data},
+@@ -1598,11 +1767,3 @@ module_platform_driver(qcom_ethqos_driver);
+ 
+ MODULE_DESCRIPTION("Qualcomm ETHQOS driver");
+ MODULE_LICENSE("GPL v2");
+-
+-static const u8 nord_vdma_tc_map[] = {
+-	0, 1, 2, 3, 4, 5, 6, 6, 1, 2, 3, 4,
+-};
+-
+-static const u8 nord_pdma_tc_map[] = {
+-	0, 1, 2, 3, 4, 5, 6, 6, 6, 6, 7, 7,
+-};
+-- 
+2.34.1
+

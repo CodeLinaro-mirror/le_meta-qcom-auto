@@ -1,0 +1,31 @@
+From 1ea5269b22e98fe51a64ec72ddad3df428928602 Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+Date: Thu, 5 Nov 2026 01:02:30 +0800
+Subject: [PATCH] PENDING: net: stmmac: add DW25GMAC 10/100 support
+
+Advertise 10 and 100 Mbit full-duplex support for DW25GMAC and provide the corresponding MAC speed encodings.
+---
+ drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c
+index c1c6493e8532..42e17939250d 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_core.c
+@@ -1581,9 +1581,11 @@ int dw25gmac_setup(struct stmmac_priv *priv)
+ 	dwxgmac2_common_setup(priv, "DW25GMAC");
+ 
+ 	mac->link.caps = MAC_ASYM_PAUSE | MAC_SYM_PAUSE |
+-			 MAC_1000FD | MAC_2500FD | MAC_5000FD |
+-			 MAC_10000FD | MAC_25000FD;
++			 MAC_10FD | MAC_100FD | MAC_1000FD | MAC_2500FD |
++			 MAC_5000FD | MAC_10000FD | MAC_25000FD;
+ 	mac->link.duplex = 0;
++	mac->link.speed10 = XGMAC_CONFIG_SS_10_MII;
++	mac->link.speed100 = XGMAC_CONFIG_SS_100_MII;
+ 	mac->link.speed1000 = XGMAC_CONFIG_SS_1000_GMII;
+ 	mac->link.speed2500 = XGMAC_CONFIG_SS_2500_GMII;
+ 	mac->link.xgmii.speed2500 = XGMAC_CONFIG_SS_2500;
+-- 
+2.34.1
+

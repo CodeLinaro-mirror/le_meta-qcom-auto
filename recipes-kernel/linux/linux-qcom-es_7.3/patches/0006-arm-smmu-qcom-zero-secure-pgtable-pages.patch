@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000004 Mon Sep 17 00:00:00 2001
+From: Aravind Vijayakumar <aprasann@qti.qualcomm.com>
+Date: Wed, 19 Nov 2026 00:00:00 +0000
+Subject: [PATCH] iommu/arm-smmu-qcom: zero secure context-bank pgtable pages
+
+qcom_alloc_pages() must zero its page like the default io-pgtable
+allocator does; an uninitialized page caused translation faults in
+__arm_lpae_map() for VMID-tagged context banks.
+
+Signed-off-by: Aravind Vijayakumar <aprasann@qti.qualcomm.com>
+---
+ drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+@@ -358,7 +358,7 @@
+ 
+ 	struct arm_smmu_domain *domain = (void *)cookie;
+ 
+-	p = alloc_page(gfp);
++	p = alloc_page(gfp | __GFP_ZERO);
+ 	if (!p)
+ 		return NULL;
+ 
+-- 
+2.34.1

@@ -1,0 +1,79 @@
+From f98c6db27cc8f8931584ad44b0c515cf3474ae2f Mon Sep 17 00:00:00 2001
+From: Shazad Hussain <shazhuss@qti.qualcomm.com>
+Date: Wed, 2 Dec 2026 11:07:57 +0530
+Subject: [PATCH 14/21] FROMLIST: phy: core: Introduce PHY type and helper API
+
+Introduce enum phy_type and add a new 'type' field to struct phy_attrs,
+along with phy_get_type() to retrieve it.
+
+PHY_TYPE_USB_EUSB2 is aliased to the existing PHY_TYPE_EUSB2 dt-binding
+value (14) for compatibility with the existing phy_set_type() callers.
+
+Signed-off-by: Faisal Hassan <faisal.hassan@oss.qualcomm.com>
+---
+ include/linux/phy/phy.h | 16 +++++++++++-----
+ 1 file changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/include/linux/phy/phy.h b/include/linux/phy/phy.h
+index 0ea948dbaea2..285b80985e5f 100644
+--- a/include/linux/phy/phy.h
++++ b/include/linux/phy/phy.h
+@@ -49,6 +49,11 @@ enum phy_mode {
+ 	PHY_MODE_HDMI,
+ };
+ 
++enum phy_type {
++	PHY_TYPE_INVALID,
++	PHY_TYPE_USB_EUSB2 = PHY_TYPE_EUSB2,
++};
++
+ enum phy_media {
+ 	PHY_MEDIA_DEFAULT,
+ 	PHY_MEDIA_SR,
+@@ -160,7 +165,7 @@ struct phy_attrs {
+ 	u32			bus_width;
+ 	u32			max_link_rate;
+ 	enum phy_mode		mode;
+-	int			type;
++	enum phy_type		type;
+ };
+ 
+ /**
+@@ -267,12 +272,12 @@ static inline enum phy_mode phy_get_mode(struct phy *phy)
+ 	return phy->attrs.mode;
+ }
+ 
+-static inline int phy_get_type(struct phy *phy)
++static inline enum phy_type phy_get_type(struct phy *phy)
+ {
+ 	if (phy)
+ 		return phy->attrs.type;
+ 
+-	return PHY_NONE;
++	return PHY_TYPE_INVALID;
+ }
+ 
+ static inline void phy_set_type(struct phy *phy, int type)
+@@ -280,6 +285,7 @@ static inline void phy_set_type(struct phy *phy, int type)
+ 	phy->attrs.type = type;
+ }
+ 
++
+ int phy_reset(struct phy *phy);
+ int phy_calibrate(struct phy *phy);
+ int phy_notify_connect(struct phy *phy, int port);
+@@ -413,9 +419,9 @@ static inline enum phy_mode phy_get_mode(struct phy *phy)
+ 	return PHY_MODE_INVALID;
+ }
+ 
+-static inline int phy_get_type(struct phy *phy)
++static inline enum phy_type phy_get_type(struct phy *phy)
+ {
+-	return PHY_NONE;
++	return PHY_TYPE_INVALID;
+ }
+ 
+ static inline void phy_set_type(struct phy *phy, int type)
+-- 
+2.34.1
+

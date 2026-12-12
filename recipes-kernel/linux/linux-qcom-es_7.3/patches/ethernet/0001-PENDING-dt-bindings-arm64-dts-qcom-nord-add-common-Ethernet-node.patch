@@ -1,0 +1,396 @@
+From a9045b616ba7a48eceda4365c082cc745c87c44e Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+Date: Thu, 5 Nov 2026 11:52:00 +0800
+Subject: [PATCH] PENDING: dt-bindings: arm64: dts: qcom: nord: add common
+ Ethernet node
+
+Describe the standalone automotive PCS and SCMI-managed SerDes PHY in
+bindings. Add the automotive ethernet0 node to nord-gearvm.dtsi, the
+automotive platform description, together with its PCS and SerDes PHY.
+The embedded (non-automotive) platform description is left untouched.
+
+---
+ .../devicetree/bindings/net/qcom,ethqos.yaml  |  84 +++++++-
+ .../devicetree/bindings/net/snps,dwmac.yaml   |   7 +
+ arch/arm64/boot/dts/qcom/nord-gearvm.dtsi     | 204 +++++++++++++++++++
+ arch/arm64/boot/dts/qcom/nord-ride.dts        |   4 +
+ 4 files changed, 290 insertions(+), 9 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/net/qcom,ethqos.yaml b/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
+index 5cefd5fe62f6..0035bbd9ab7d 100644
+--- a/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
++++ b/Documentation/devicetree/bindings/net/qcom,ethqos.yaml
+@@ -25,6 +25,9 @@ properties:
+           - enum:
+               - qcom,qcs8300-ethqos
+           - const: qcom,sa8775p-ethqos
++      - items:
++          - const: qcom,sa8797p-ethqos
++          - const: snps,dwxgmac
+       - enum:
+           - qcom,qcs404-ethqos
+           - qcom,nord-ethqos
+@@ -43,17 +46,17 @@ properties:
+ 
+   interrupts:
+     minItems: 1
+-    items:
+-      - description: Combined signal for various interrupt events
+-      - description: The interrupt that occurs when Rx exits the LPI state
+-      - description: The interrupt that occurs when HW safety error triggered
++    maxItems: 11
+ 
+   interrupt-names:
+     minItems: 1
++    maxItems: 11
+     items:
+-      - const: macirq
+-      - enum: [eth_lpi, sfty]
+-      - const: sfty
++      oneOf:
++        - const: macirq
++        - const: eth_lpi
++        - const: sfty
++        - pattern: '^dma_tx_rx[0-9]+$'
+ 
+   clocks:
+     minItems: 4
+@@ -97,15 +100,78 @@ properties:
+   phy-names:
+     const: serdes
+ 
++  qcom,tx-vdma-map:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    minItems: 1
++    maxItems: 12
++    items:
++      maximum: 7
++    description:
++      Traffic class for each Tx VDMA channel. When absent, the driver
++      defaults are used.
++
++  qcom,rx-vdma-map:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    minItems: 1
++    maxItems: 12
++    items:
++      maximum: 7
++    description:
++      Traffic class for each Rx VDMA channel. When absent, the driver
++      defaults are used.
++
++  qcom,tx-pdma-map:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    minItems: 1
++    maxItems: 12
++    items:
++      maximum: 7
++    description:
++      Traffic class for each Tx PDMA channel. When absent, the driver
++      defaults are used.
++
++  qcom,rx-pdma-map:
++    $ref: /schemas/types.yaml#/definitions/uint32-array
++    minItems: 1
++    maxItems: 12
++    items:
++      maximum: 7
++    description:
++      Traffic class for each Rx PDMA channel. When absent, the driver
++      defaults are used.
++
++  qcom,auto-pcs-handle:
++    $ref: /schemas/types.yaml#/definitions/phandle
++    description:
++      Phandle to the dedicated Qualcomm automotive PCS. This property is
++      mutually exclusive with the generic pcs-handle property.
++
+ required:
+   - compatible
+-  - clocks
+-  - clock-names
+   - reg-names
+ 
+ allOf:
+   - $ref: snps,dwmac.yaml#
+ 
++  # SCMI-managed (GearVM) instances declare power-domain-names and do not
++  # expose the ordinary clock tree.
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: qcom,nord-ethqos
++      required:
++        - power-domain-names
++    else:
++      required:
++        - clocks
++        - clock-names
++
++  - not:
++      required:
++        - pcs-handle
++        - qcom,auto-pcs-handle
++
+   - if:
+       properties:
+         compatible:
+diff --git a/Documentation/devicetree/bindings/net/snps,dwmac.yaml b/Documentation/devicetree/bindings/net/snps,dwmac.yaml
+index eb78de951ffc..82f121dd4ae0 100644
+--- a/Documentation/devicetree/bindings/net/snps,dwmac.yaml
++++ b/Documentation/devicetree/bindings/net/snps,dwmac.yaml
+@@ -143,6 +143,8 @@ properties:
+           const: eth_lpi
+         - description: The interrupt that occurs when HW safety error triggered
+           const: sfty
++        - description: Combined per channel transmit and receive interrupt
++          pattern: '^dma_tx_rx[0-9]+$'
+         - description: Per channel receive completion interrupt
+           pattern: '^rx-queue-[0-7]$'
+         - description: Per channel transmit completion interrupt
+@@ -599,6 +601,11 @@ properties:
+         description:
+           fixed-burst
+ 
++      snps,kbbe:
++        $ref: /schemas/types.yaml#/definitions/flag
++        description:
++          Limit the AXI burst to 1KB boundaries (ONEKBBE)
++
+ required:
+   - compatible
+   - reg
+diff --git a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
+index 5514f9a6f49f..2bc96ac92354 100644
+--- a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
++++ b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
+@@ -5,6 +5,210 @@
+
+ #include "nord.dtsi"
+
++&soc {
++	/delete-node/ xpcs@1a14000;
++	/delete-node/ ethernet@1a00000;
++
++	xpcs0: xpcs@0x1A14000 {
++		compatible = "qcom,sa8797p-xpcs-auto";
++		reg = <0x0 0x1A14000 0x0 0x5100>;
++		reg-names = "qxpcs";
++	};
++
++	serdes0: serdes0-phy {
++		compatible = "qcom,sa8797p-dwmac-sgmii-phy";
++		power-domains = <&scmi7_dvfs 0>, <&scmi7_dvfs 1>;
++		power-domain-names = "perf_serdes", "perf_5g_serdes";
++		#phy-cells = <0>;
++	};
++
++	serdes1: serdes1-phy {
++		compatible = "qcom,sa8797p-dwmac-sgmii-phy";
++		status = "disabled";
++		power-domains = <&scmi8_dvfs 0>, <&scmi8_dvfs 1>;
++		power-domain-names = "perf_serdes", "perf_5g_serdes";
++		#phy-cells = <0>;
++	};
++
++	ethernet0: ethernet@0x1A00000 {
++		compatible = "qcom,sa8797p-ethqos", "snps,dwxgmac";
++		reg = <0x0 0x1A00000 0x0 0x14000>,
++		      <0x0 0x1A7F000 0x0 0x1000>;
++		reg-names = "stmmaceth", "rgmii";
++		phy-mode = "10gbase-r";
++		interrupts = <GIC_SPI 821 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 689 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 524 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 525 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 522 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 526 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 519 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 520 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 462 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 521 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 158 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "macirq", "dma_tx_rx0", "dma_tx_rx1", "dma_tx_rx2",
++				 "dma_tx_rx3", "dma_tx_rx4", "dma_tx_rx5", "dma_tx_rx6",
++				 "dma_tx_rx7", "dma_tx_rx8", "dma_tx_rx9";
++
++		iommus = <&apps_smmu_2 0x1201 0x2>,
++			 <&apps_smmu_2 0x1202 0x0>,
++			 <&apps_smmu_2 0x1203 0x2>,
++			 <&apps_smmu_2 0x1204 0x0>,
++			 <&apps_smmu_2 0x1205 0x2>,
++			 <&apps_smmu_2 0x1206 0x0>,
++			 <&apps_smmu_2 0x1207 0x2>,
++			 <&apps_smmu_2 0x1208 0x0>,
++			 <&apps_smmu_2 0x1209 0x0>,
++			 <&apps_smmu_2 0x120a 0x0>;
++
++		power-domains = <&scmi7_pd 0>, <&scmi7_pd 1>;
++		power-domain-names = "power_core", "power_mdio";
++
++		phys = <&serdes0>;
++		phy-names = "serdes";
++
++
++		snps,tso;
++
++		snps,pbl = <0x10>;
++		dma-coherent;
++
++		rx-fifo-depth = <98304>;
++		tx-fifo-depth = <98304>;
++
++		snps,axi-config = <&stmmac_axi_setup>;
++		snps,mtl-rx-config = <&mtl_rx_setup>;
++		snps,mtl-tx-config = <&mtl_tx_setup>;
++
++		qcom,tx-vdma-map = <0 0 0 0 1 2 3 4 5 6 7 7>;
++		qcom,rx-vdma-map = <0 1 2 3 4 5 6 6 6 6 7 7>;
++		qcom,tx-pdma-map = <0 1 2 3 4 5 6 6 6 6 7 7>;
++		qcom,rx-pdma-map = <0 1 2 3 4 5 6 6 6 6 7 7>;
++
++		qcom,auto-pcs-handle = <&xpcs0>;
++
++		mtl_rx_setup: rx-queues-config {
++			snps,rx-queues-to-use = <10>;
++			snps,rx-sched-sp;
++
++			queue0 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x0>;
++				snps,route-up;
++			};
++
++			queue1 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x1>;
++				snps,route-ptp;
++			};
++
++			queue2 {
++				snps,avb-algorithm;
++				snps,map-to-dma-channel = <0x2>;
++				snps,route-avcp;
++			};
++
++			queue3 {
++				snps,avb-algorithm;
++				snps,map-to-dma-channel = <0x3>;
++				snps,priority = <0xc>;
++			};
++
++			queue4 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x4>;
++			};
++
++			queue5 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x5>;
++			};
++
++			queue6 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x6>;
++			};
++
++			queue7 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x7>;
++			};
++
++			queue8 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x8>;
++			};
++
++			queue9 {
++				snps,dcb-algorithm;
++				snps,map-to-dma-channel = <0x9>;
++			};
++		};
++
++
++		mtl_tx_setup: tx-queues-config {
++			snps,tx-queues-to-use = <10>;
++			snps,tx-sched-sp;
++
++			queue0 {
++				snps,dcb-algorithm;
++			};
++
++			queue1 {
++				snps,dcb-algorithm;
++			};
++
++			queue2 {
++				snps,dcb-algorithm;
++			};
++
++			queue3 {
++				snps,dcb-algorithm;
++			};
++
++			queue4 {
++				snps,dcb-algorithm;
++			};
++
++			queue5 {
++				snps,dcb-algorithm;
++			};
++
++			queue6 {
++				snps,dcb-algorithm;
++			};
++
++			queue7 {
++				snps,dcb-algorithm;
++			};
++
++			queue8 {
++				snps,dcb-algorithm;
++			};
++
++			queue9 {
++				snps,dcb-algorithm;
++			};
++		};
++
++		stmmac_axi_setup: stmmac-axi-config {
++			snps,rd_osr_lmt = <0x10>;
++			snps,wr_osr_lmt = <0x10>;
++			snps,kbbe;
++			snps,blen = <0 0 0 0 16 0 0>;
++		};
++		
++		fixed-link {
++			status = "okay";
++			speed = <10000>;
++			full-duplex;
++		};
++
++	};
++};
++
+ &firmware {
+ 	scmi0: scmi-0 {
+ 		compatible = "qcom,scmi-smc";
+diff --git a/arch/arm64/boot/dts/qcom/nord-ride.dts b/arch/arm64/boot/dts/qcom/nord-ride.dts
+index 1af4117d24d7..de8ffb8fb8bc 100644
+--- a/arch/arm64/boot/dts/qcom/nord-ride.dts
++++ b/arch/arm64/boot/dts/qcom/nord-ride.dts
+@@ -45,6 +45,10 @@ &scmi3 {
+ 	status = "okay";
+ };
+ 
++&scmi7 {
++	status = "okay";
++};
++
+ &scmi9 {
+ 	status = "okay";
+ };
+-- 
+2.34.1
+

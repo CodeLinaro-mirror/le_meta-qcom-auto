@@ -1,0 +1,84 @@
+From 5ee657db5e18da8d177176c90f760255ae3ede46 Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+Date: Thu, 5 Nov 2026 01:03:02 +0800
+Subject: [PATCH] PENDING: net: stmmac: enable DW25GMAC MMC counters
+
+Add the DW25GMAC MMC control operation and enable direct register channel mode for the 25G core while reusing the existing XGMAC counter layout.
+---
+ drivers/net/ethernet/stmicro/stmmac/hwif.c        |  2 +-
+ drivers/net/ethernet/stmicro/stmmac/mmc.h         |  2 ++
+ drivers/net/ethernet/stmicro/stmmac/mmc_core.c    | 14 ++++++++++++++
+ drivers/net/ethernet/stmicro/stmmac/stmmac_main.c |  3 +++
+ 4 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/hwif.c b/drivers/net/ethernet/stmicro/stmmac/hwif.c
+index a00e6dd7dc18..e80a528f9f46 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/hwif.c
++++ b/drivers/net/ethernet/stmicro/stmmac/hwif.c
+@@ -303,7 +303,7 @@ static const struct stmmac_hwif_entry {
+ 		.ptp = &stmmac_ptp_clock_ops,
+ 		.mode = NULL,
+ 		.tc = &dwmac510_tc_ops,
+-		.mmc = &dwxgmac_mmc_ops,
++		.mmc = &dw25gmac_mmc_ops,
+ 		.est = &dwmac510_est_ops,
+ 		.setup = dw25gmac_setup,
+ 		.quirks = NULL,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/mmc.h b/drivers/net/ethernet/stmicro/stmmac/mmc.h
+index 1cba39fb2c44..d8a4711a4ad2 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/mmc.h
++++ b/drivers/net/ethernet/stmicro/stmmac/mmc.h
+@@ -21,6 +21,7 @@
+ 						 * current value.*/
+ #define MMC_CNTRL_PRESET		0x10
+ #define MMC_CNTRL_FULL_HALF_PRESET	0x20
++#define MMC_CNTRL_DRCHM			BIT(31)
+ 
+ #define MMC_GMAC4_OFFSET		0x700
+ #define MMC_GMAC3_X_OFFSET		0x100
+@@ -141,5 +142,6 @@ struct stmmac_counters {
+ 
+ extern const struct stmmac_mmc_ops dwmac_mmc_ops;
+ extern const struct stmmac_mmc_ops dwxgmac_mmc_ops;
++extern const struct stmmac_mmc_ops dw25gmac_mmc_ops;
+ 
+ #endif /* __MMC_H__ */
+diff --git a/drivers/net/ethernet/stmicro/stmmac/mmc_core.c b/drivers/net/ethernet/stmicro/stmmac/mmc_core.c
+index d81581dfa1a7..8cdb0987c86e 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/mmc_core.c
++++ b/drivers/net/ethernet/stmicro/stmmac/mmc_core.c
+@@ -602,3 +602,17 @@ const struct stmmac_mmc_ops dwxgmac_mmc_ops = {
+ 	.intr_all_mask = dwxgmac_mmc_intr_all_mask,
+ 	.read = dwxgmac_mmc_read,
+ };
++
++static void dw25gmac_mmc_ctrl(void __iomem *mmcaddr, unsigned int mode)
++{
++	u32 value = readl(mmcaddr + MMC_CNTRL);
++
++	value |= mode & (GENMASK(5, 0) | MMC_CNTRL_DRCHM);
++	writel(value, mmcaddr + MMC_CNTRL);
++}
++
++const struct stmmac_mmc_ops dw25gmac_mmc_ops = {
++	.ctrl = dw25gmac_mmc_ctrl,
++	.intr_all_mask = dwxgmac_mmc_intr_all_mask,
++	.read = dwxgmac_mmc_read,
++};
+diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
+index e21d55f1c5e5..6662f6148be9 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
++++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
+@@ -3159,6 +3159,9 @@ static void stmmac_mmc_setup(struct stmmac_priv *priv)
+ 	unsigned int mode = MMC_CNTRL_RESET_ON_READ | MMC_CNTRL_COUNTER_RESET |
+ 			    MMC_CNTRL_PRESET | MMC_CNTRL_FULL_HALF_PRESET;
+ 
++	if (priv->plat->core_type == DWMAC_CORE_25GMAC)
++		mode |= MMC_CNTRL_DRCHM;
++
+ 	stmmac_mmc_intr_all_mask(priv, priv->mmcaddr);
+ 
+ 	if (priv->dma_cap.rmon) {
+-- 
+2.34.1
+

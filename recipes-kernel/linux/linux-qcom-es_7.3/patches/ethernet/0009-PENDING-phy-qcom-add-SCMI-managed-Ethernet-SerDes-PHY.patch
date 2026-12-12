@@ -1,0 +1,365 @@
+From acd8b84b602c1f2dc3042e30e64151d34d5dced3 Mon Sep 17 00:00:00 2001
+From: Sagar Cheluvegowda <quic_scheluve@quicinc.com>
+Date: Thu, 5 Nov 2026 01:03:37 +0800
+Subject: [PATCH] PENDING: phy: qcom: add SCMI-managed Ethernet SerDes PHY
+
+Add a generic PHY provider for Qualcomm automotive SerDes instances controlled through SCMI performance domains. Preserve the historical one-domain and two-domain device configurations while adapting to current generic PHY and power-domain APIs.
+---
+ arch/arm64/configs/defconfig                  |   1 +
+ drivers/phy/qualcomm/Kconfig                  |  10 +
+ drivers/phy/qualcomm/Makefile                 |   1 +
+ .../phy/qualcomm/phy-qcom-sgmii-eth-scmi.c    | 303 ++++++++++++++++++
+ 4 files changed, 315 insertions(+)
+ create mode 100644 drivers/phy/qualcomm/phy-qcom-sgmii-eth-scmi.c
+
+diff --git a/arch/arm64/configs/defconfig b/arch/arm64/configs/defconfig
+index 621143933846..442b7bef324a 100644
+--- a/arch/arm64/configs/defconfig
++++ b/arch/arm64/configs/defconfig
+@@ -1828,6 +1828,7 @@ CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2=m
+ CONFIG_PHY_QCOM_USB_HS_28NM=m
+ CONFIG_PHY_QCOM_USB_SS=m
+ CONFIG_PHY_QCOM_SGMII_ETH=m
++CONFIG_PHY_QCOM_SGMII_ETH_SCMI=m
+ CONFIG_PHY_R8A779F0_ETHERNET_SERDES=y
+ CONFIG_PHY_RCAR_GEN3_PCIE=y
+ CONFIG_PHY_RCAR_GEN3_USB2=y
+diff --git a/drivers/phy/qualcomm/Kconfig b/drivers/phy/qualcomm/Kconfig
+index d802e63ad74a..b594b4b93fca 100644
+--- a/drivers/phy/qualcomm/Kconfig
++++ b/drivers/phy/qualcomm/Kconfig
+@@ -257,3 +257,13 @@ config PHY_QCOM_SGMII_ETH
+ 	help
+ 	  Enable this to support the internal SerDes/SGMII PHY on various
+ 	  Qualcomm chipsets.
++
++config PHY_QCOM_SGMII_ETH_SCMI
++	tristate "Qualcomm DWMAC SGMII SerDes/PHY driver (firmware managed)"
++	depends on OF && (ARCH_QCOM || COMPILE_TEST)
++	select GENERIC_PHY
++	help
++	  Enable this to support the internal SerDes/SGMII PHY on Qualcomm
++	  chipsets where the SerDes hardware is owned by system firmware.
++	  The driver controls its operating mode and speed through SCMI
++	  performance domains instead of accessing SerDes registers directly.
+diff --git a/drivers/phy/qualcomm/Makefile b/drivers/phy/qualcomm/Makefile
+index 4b5e6640a6fa..41f192c9f418 100644
+--- a/drivers/phy/qualcomm/Makefile
++++ b/drivers/phy/qualcomm/Makefile
+@@ -31,3 +31,4 @@ obj-$(CONFIG_PHY_QCOM_USB_SS)		+= phy-qcom-usb-ss.o
+ obj-$(CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2)+= phy-qcom-snps-femto-v2.o
+ obj-$(CONFIG_PHY_QCOM_IPQ806X_USB)	+= phy-qcom-ipq806x-usb.o
+ obj-$(CONFIG_PHY_QCOM_SGMII_ETH)	+= phy-qcom-sgmii-eth.o
++obj-$(CONFIG_PHY_QCOM_SGMII_ETH_SCMI)	+= phy-qcom-sgmii-eth-scmi.o
+diff --git a/drivers/phy/qualcomm/phy-qcom-sgmii-eth-scmi.c b/drivers/phy/qualcomm/phy-qcom-sgmii-eth-scmi.c
+new file mode 100644
+index 000000000000..f5865a006a2e
+--- /dev/null
++++ b/drivers/phy/qualcomm/phy-qcom-sgmii-eth-scmi.c
+@@ -0,0 +1,303 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
++ *
++ * Qualcomm SGMII SerDes/PHY driver (firmware managed via SCMI).
++ */
++
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/phy.h>
++#include <linux/phy/phy.h>
++#include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++#include <linux/pm_runtime.h>
++
++#define PD_IDX_SERDES		0
++#define PD_IDX_5G_SERDES	1
++
++/* Firmware rejects state zero; 10 is its minimum quiescent level. */
++#define QCOM_SGMII_PHY_SCMI_IDLE_STATE	10
++
++struct qcom_sgmii_phy_scmi_cfg {
++	const char * const *pd_names;
++	unsigned int num_pds;
++};
++
++struct qcom_sgmii_phy_scmi {
++	const struct qcom_sgmii_phy_scmi_cfg *cfg;
++	struct dev_pm_domain_list *pds;
++	int active_pd_idx;
++	unsigned int perf_state;
++};
++
++static const char * const sa8255p_pd_names[] = {
++	"perf_serdes",
++};
++
++static const struct qcom_sgmii_phy_scmi_cfg sa8255p_cfg = {
++	.pd_names	= sa8255p_pd_names,
++	.num_pds	= ARRAY_SIZE(sa8255p_pd_names),
++};
++
++static const char * const sa8797p_pd_names[] = {
++	"perf_serdes",
++	"perf_5g_serdes",
++};
++
++static const struct qcom_sgmii_phy_scmi_cfg sa8797p_cfg = {
++	.pd_names	= sa8797p_pd_names,
++	.num_pds	= ARRAY_SIZE(sa8797p_pd_names),
++};
++
++static int qcom_sgmii_phy_scmi_power_on(struct phy *phy)
++{
++	struct qcom_sgmii_phy_scmi *priv = phy_get_drvdata(phy);
++	struct device *dev = phy->dev.parent;
++	int ret;
++
++	dev_dbg(dev, "power on domain %d at state %u\n",
++		priv->active_pd_idx, priv->perf_state);
++
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret < 0)
++		return dev_err_probe(dev, ret,
++				     "failed to power on SerDes domain\n");
++
++	ret = dev_pm_genpd_set_performance_state(priv->pds->pd_devs[priv->active_pd_idx],
++						 priv->perf_state);
++	if (ret) {
++		dev_err(dev, "failed to set state %u on domain %d: %d\n",
++			priv->perf_state, priv->active_pd_idx, ret);
++		pm_runtime_put(dev);
++		return ret;
++	}
++
++	usleep_range(5000, 10000);
++
++	return 0;
++}
++
++static int qcom_sgmii_phy_scmi_power_off(struct phy *phy)
++{
++	struct qcom_sgmii_phy_scmi *priv = phy_get_drvdata(phy);
++	struct device *dev = phy->dev.parent;
++	int ret;
++
++	dev_dbg(dev, "power off domain %d\n", priv->active_pd_idx);
++
++	ret = dev_pm_genpd_set_performance_state(priv->pds->pd_devs[priv->active_pd_idx],
++						 QCOM_SGMII_PHY_SCMI_IDLE_STATE);
++	if (ret)
++		dev_err(dev, "failed to idle domain %d: %d\n",
++			priv->active_pd_idx, ret);
++
++	pm_runtime_put_sync(dev);
++
++	return 0;
++}
++
++static int qcom_sgmii_phy_scmi_validate(struct phy *phy,
++					enum phy_mode mode, int submode,
++					union phy_configure_opts *opts)
++{
++	if (mode != PHY_MODE_ETHERNET)
++		return -EINVAL;
++
++	switch (submode) {
++	case PHY_INTERFACE_MODE_SGMII:
++	case PHY_INTERFACE_MODE_1000BASEX:
++	case PHY_INTERFACE_MODE_2500BASEX:
++	case PHY_INTERFACE_MODE_5GBASER:
++	case PHY_INTERFACE_MODE_USXGMII:
++	case PHY_INTERFACE_MODE_10GBASER:
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int qcom_sgmii_phy_scmi_set_mode(struct phy *phy,
++					enum phy_mode mode, int submode)
++{
++	struct qcom_sgmii_phy_scmi *priv = phy_get_drvdata(phy);
++	struct device *dev = phy->dev.parent;
++	int new_idx;
++	int ret;
++
++	ret = qcom_sgmii_phy_scmi_validate(phy, mode, submode, NULL);
++	if (ret)
++		return ret;
++
++	if (submode == PHY_INTERFACE_MODE_5GBASER)
++		new_idx = PD_IDX_5G_SERDES;
++	else
++		new_idx = PD_IDX_SERDES;
++
++	if (new_idx >= (int)priv->pds->num_pds) {
++		dev_err(dev, "set_mode: submode=%d requires pd[%d], only %u available\n",
++			submode, new_idx, priv->pds->num_pds);
++		return -EINVAL;
++	}
++
++	priv->active_pd_idx = new_idx;
++	dev_dbg(dev, "selected submode %d on domain %d\n", submode, new_idx);
++
++	return 0;
++}
++
++static int qcom_sgmii_phy_scmi_set_speed(struct phy *phy, int speed)
++{
++	struct qcom_sgmii_phy_scmi *priv = phy_get_drvdata(phy);
++	struct device *dev = phy->dev.parent;
++	unsigned int old_state;
++	int ret;
++
++	switch (speed) {
++	case SPEED_10:
++	case SPEED_100:
++	case SPEED_1000:
++	case SPEED_2500:
++	case SPEED_5000:
++	case SPEED_10000:
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	old_state = priv->perf_state;
++	priv->perf_state = speed;
++	dev_dbg(dev, "set domain %d state to %d\n",
++		priv->active_pd_idx, speed);
++
++	if (!phy->power_count)
++		return 0;
++
++	ret = dev_pm_genpd_set_performance_state(priv->pds->pd_devs[priv->active_pd_idx],
++						 priv->perf_state);
++	if (ret) {
++		priv->perf_state = old_state;
++		dev_err(dev, "failed to set state %d on domain %d: %d\n",
++			speed, priv->active_pd_idx, ret);
++		return ret;
++	}
++
++	usleep_range(5000, 10000);
++
++	return 0;
++}
++
++static const struct phy_ops qcom_sgmii_phy_scmi_ops = {
++	.power_on	= qcom_sgmii_phy_scmi_power_on,
++	.power_off	= qcom_sgmii_phy_scmi_power_off,
++	.set_mode	= qcom_sgmii_phy_scmi_set_mode,
++	.set_speed	= qcom_sgmii_phy_scmi_set_speed,
++	.validate	= qcom_sgmii_phy_scmi_validate,
++	.owner		= THIS_MODULE,
++};
++
++static void qcom_sgmii_phy_scmi_runtime_disable(void *data)
++{
++	struct device *dev = data;
++
++	pm_runtime_disable(dev);
++}
++
++static int qcom_sgmii_phy_scmi_probe(struct platform_device *pdev)
++{
++	const struct qcom_sgmii_phy_scmi_cfg *cfg;
++	struct qcom_sgmii_phy_scmi *priv;
++	struct device *dev = &pdev->dev;
++	struct phy_provider *provider;
++	struct phy *phy;
++	int ret;
++
++	cfg = device_get_match_data(dev);
++	if (!cfg)
++		return -ENODEV;
++
++	if (cfg->num_pds == 0)
++		return dev_err_probe(dev, -EINVAL, "no perf domains configured\n");
++
++	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	priv->cfg = cfg;
++	priv->active_pd_idx = PD_IDX_SERDES;
++	priv->perf_state = SPEED_1000;
++
++	if (cfg->num_pds == 1) {
++		/*
++		 * The device core attaches a single domain before probe. Wrap it so
++		 * the operational paths can address every domain through pd_devs[].
++		 */
++		priv->pds = devm_kzalloc(dev, sizeof(*priv->pds), GFP_KERNEL);
++		if (!priv->pds)
++			return -ENOMEM;
++
++		priv->pds->pd_devs = devm_kcalloc(dev, 1,
++						  sizeof(*priv->pds->pd_devs),
++						  GFP_KERNEL);
++		if (!priv->pds->pd_devs)
++			return -ENOMEM;
++
++		priv->pds->pd_devs[0] = dev;
++		priv->pds->num_pds = 1;
++	} else {
++		const struct dev_pm_domain_attach_data pd_data = {
++			.pd_names = cfg->pd_names,
++			.num_pd_names = cfg->num_pds,
++			.pd_flags = PD_FLAG_DEV_LINK_ON,
++		};
++
++		ret = devm_pm_domain_attach_list(dev, &pd_data, &priv->pds);
++		if (ret < 0)
++			return dev_err_probe(dev, ret,
++					     "failed to attach perf domains\n");
++		if (ret != cfg->num_pds)
++			return dev_err_probe(dev, -EINVAL,
++					     "unexpected number of perf domains\n");
++	}
++
++	pm_runtime_enable(dev);
++
++	ret = devm_add_action_or_reset(dev,
++				       qcom_sgmii_phy_scmi_runtime_disable,
++				       dev);
++	if (ret)
++		return ret;
++
++	phy = devm_phy_create(dev, NULL, &qcom_sgmii_phy_scmi_ops);
++	if (IS_ERR(phy))
++		return dev_err_probe(dev, PTR_ERR(phy), "failed to create the phy\n");
++
++	phy_set_drvdata(phy, priv);
++
++	provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
++	if (IS_ERR(provider))
++		return dev_err_probe(dev, PTR_ERR(provider),
++				     "failed to register the PHY provider\n");
++
++	return 0;
++}
++
++static const struct of_device_id qcom_sgmii_phy_scmi_of_match[] = {
++	{ .compatible = "qcom,sa8255p-dwmac-sgmii-phy", .data = &sa8255p_cfg },
++	{ .compatible = "qcom,sa8797p-dwmac-sgmii-phy", .data = &sa8797p_cfg },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, qcom_sgmii_phy_scmi_of_match);
++
++static struct platform_driver qcom_sgmii_phy_scmi_driver = {
++	.probe	= qcom_sgmii_phy_scmi_probe,
++	.driver = {
++		.name		= "qcom-sgmii-phy-scmi",
++		.of_match_table	= qcom_sgmii_phy_scmi_of_match,
++	},
++};
++module_platform_driver(qcom_sgmii_phy_scmi_driver);
++
++MODULE_DESCRIPTION("Qualcomm SGMII PHY driver (firmware managed)");
++MODULE_LICENSE("GPL");
+-- 
+2.34.1
+

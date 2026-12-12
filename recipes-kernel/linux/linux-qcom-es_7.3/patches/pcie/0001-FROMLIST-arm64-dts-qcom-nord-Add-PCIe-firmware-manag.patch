@@ -1,0 +1,130 @@
+From 17cf5a0460e596aeec19f41deb98b73de795cbd5 Mon Sep 17 00:00:00 2001
+From: Shazad Hussain <shazhuss@qti.qualcomm.com>
+Date: Wed, 2 Dec 2026 14:41:59 +0530
+Subject: [PATCH] FROMLIST: arm64: dts: qcom: nord: Add PCIe firmware-managed
+ DT support
+
+Add PCIe nodes for GearVM with fw-managed power domains via scmi5/scmi6/
+scmi32/scmi33, enable pcie0/pcie1 on nord-ride, and extend the soc bus
+address/dma-ranges from 0x10 to 0x100 to cover PCIe high address space.
+
+Link: https://lore.kernel.org/all/20261201-nord-pcie-fw-dt-v2-2-fde9a08b1385@oss.qualcomm.com/
+Signed-off-by: Mrinmay Sarkar <mrinmay.sarkar@oss.qualcomm.com>
+Signed-off-by: Shazad Hussain <shazhuss@qti.qualcomm.com>
+---
+ arch/arm64/boot/dts/qcom/nord-gearvm.dtsi | 48 +++++++++++++++++++++++
+ arch/arm64/boot/dts/qcom/nord-ride.dts    | 16 ++++++++
+ arch/arm64/boot/dts/qcom/nord.dtsi        |  4 +-
+ 3 files changed, 66 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
+index a7f67fb21421..940ef2e07e07 100644
+--- a/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
++++ b/arch/arm64/boot/dts/qcom/nord-gearvm.dtsi
+@@ -2100,6 +2100,54 @@ &i2c20 {
+ 			     "perf";
+ };
+ 
++&pcie0 {
++	/delete-property/ num-lanes;
++	/delete-property/ reg-names;
++
++	compatible = "qcom,nord-pcie-fw", "qcom,pcie-sa8255p";
++	reg = <0x50 0x00000000 0x0 0x10000000>;
++	ranges = <0x01000000 0x0 0x00000000 0x0 0x40000000 0x0 0x100000>,
++		 <0x02000000 0x0 0x40100000 0x0 0x40100000 0x0 0x7000000>,
++		 <0x43000000 0x50 0x10100000 0x50 0x10100000 0x8 0x00000000>;
++	power-domains = <&scmi5_pd 0>;
++};
++
++&pcie1 {
++	/delete-property/ num-lanes;
++	/delete-property/ reg-names;
++
++	compatible = "qcom,nord-pcie-fw", "qcom,pcie-sa8255p";
++	reg = <0x48 0x00000000 0x0 0x10000000>;
++	ranges = <0x01000000 0x0 0x00000000 0x0 0x50000000 0x0 0x100000>,
++		 <0x02000000 0x0 0x50100000 0x0 0x50100000 0x0 0x7000000>,
++		 <0x43000000 0x48 0x10100000 0x48 0x10100000 0x4 0x00000000>;
++	power-domains = <&scmi6_pd 0>;
++};
++
++&pcie2 {
++	/delete-property/ num-lanes;
++	/delete-property/ reg-names;
++
++	compatible = "qcom,nord-pcie-fw", "qcom,pcie-sa8255p";
++	reg = <0x40 0x00000000 0x0 0x10000000>;
++	ranges = <0x01000000 0x0 0x00000000 0x0 0x60000000 0x0 0x100000>,
++		 <0x02000000 0x0 0x60100000 0x0 0x60100000 0x0 0x7000000>,
++		 <0x43000000 0x40 0x10100000 0x40 0x10100000 0x4 0x00000000>;
++	power-domains = <&scmi32_pd 0>;
++};
++
++&pcie3 {
++	/delete-property/ num-lanes;
++	/delete-property/ reg-names;
++
++	compatible = "qcom,nord-pcie-fw", "qcom,pcie-sa8255p";
++	reg = <0x4 0x00000000 0x0 0x10000000>;
++	ranges = <0x01000000 0x0 0x00000000 0x0 0x70000000 0x0 0x100000>,
++		 <0x02000000 0x0 0x70100000 0x0 0x70100000 0x0 0x7000000>,
++		 <0x43000000 0x4 0x10100000 0x4 0x10100000 0x0 0x80000000>;
++	power-domains = <&scmi33_pd 0>;
++};
++
+ &qupv3_0 {
+ 	compatible = "qcom,sa8797p-geni-se-qup",
+ 		     "qcom,sa8255p-geni-se-qup";
+diff --git a/arch/arm64/boot/dts/qcom/nord-ride.dts b/arch/arm64/boot/dts/qcom/nord-ride.dts
+index 01e38601fd42..70b27f29b374 100644
+--- a/arch/arm64/boot/dts/qcom/nord-ride.dts
++++ b/arch/arm64/boot/dts/qcom/nord-ride.dts
+@@ -45,6 +45,14 @@ &scmi3 {
+ 	status = "okay";
+ };
+ 
++&scmi5 {
++	status = "okay";
++};
++
++&scmi6 {
++	status = "okay";
++};
++
+ &scmi9 {
+ 	status = "okay";
+ };
+@@ -241,6 +249,14 @@ trip1 {
+ 	};
+ };
+ 
++&pcie0 {
++	status = "okay";
++};
++
++&pcie1 {
++	status = "okay";
++};
++
+ &uart4 {
+ 	status = "okay";
+ };
+diff --git a/arch/arm64/boot/dts/qcom/nord.dtsi b/arch/arm64/boot/dts/qcom/nord.dtsi
+index ec013d072eef..760abcd560b5 100644
+--- a/arch/arm64/boot/dts/qcom/nord.dtsi
++++ b/arch/arm64/boot/dts/qcom/nord.dtsi
+@@ -1088,8 +1088,8 @@ soc: soc@0 {
+ 		compatible = "simple-bus";
+ 		#address-cells = <2>;
+ 		#size-cells = <2>;
+-		dma-ranges = <0 0 0 0 0x10 0>;
+-		ranges = <0 0 0 0 0x10 0>;
++		dma-ranges = <0 0 0 0 0x100 0>;
++		ranges = <0 0 0 0 0x100 0>;
+ 
+ 		gpi_dma2: dma-controller@800000 {
+ 			compatible = "qcom,nord-gpi-dma", "qcom,sm6350-gpi-dma";
+-- 
+2.34.1
+

@@ -1,0 +1,29 @@
+From e86e72ea7154618ee20cfee81c1a4b3352fbdc99 Mon Sep 17 00:00:00 2001
+From: Venkatakrishnaiah Pari <vpari@qti.qualcomm.com>
+Date: Mon, 31 Aug 2026 12:48:40 -0700
+Subject: [PATCH] soc: qcom: socinfo: Report SA8797P as QAM8797P
+
+Upstream commit "FROMLIST: soc: qcom: socinfo: Correct SoC ID for Nord
+SA8797P" already corrected the soc_id entry for ID 690 and renamed it
+via qcom_board_id_named(), but reports it as the shared "QAM8x97P"
+name (covering both QAM8797P and QAM8397P). Override the display
+string so socinfo reports this board specifically as "QAM8797P".
+
+Upstream-Status: Pending
+---
+ drivers/soc/qcom/socinfo.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+index d0277fff4df5..e9a1c2b7a0f1 100644
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -541,7 +541,7 @@ static const struct soc_id soc_id[] = {
+ 	{ qcom_board_id(QCS8275) },
+ 	{ qcom_board_id(QCS9075) },
+ 	{ qcom_board_id(QCS615) },
+-	{ qcom_board_id_named(QAM8797P, "QAM8x97P") },
++	{ qcom_board_id_named(QAM8797P, "QAM8797P") },
+ 	{ qcom_board_id(SM8975) },
+ 	{ qcom_board_id(CQ7790M) },
+ 	{ qcom_board_id(CQ7790S) },
