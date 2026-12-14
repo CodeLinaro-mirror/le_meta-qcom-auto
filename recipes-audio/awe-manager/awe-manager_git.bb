@@ -6,19 +6,15 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/${LICENSE};md5=0835ade698e0bcf8
 
 DEPENDS += "awe-packetclient glib-2.0 awe-audiolite-osal awe-alsa awe-utils git-lfs-native"
 
-# Tag 1.0.1 + Qualcomm patch revision 1
-PV = "1.0.1+qc1"
-# when you change PV also check do_configure:prepend!
+PV = "1.1.0"
 
-SRC_URI = "git://git.codelinaro.org/clo/yocto-mirrors/awe-manager.git;protocol=https;nobranch=1;lfs=0 \
-           file://0001-awemgr-map-rc_fail_comm-errors-to-comm_timeout.patch \
-           "
+SRC_URI = "git://git.codelinaro.org/clo/yocto-mirrors/awe-manager.git;protocol=https;branch=dspconcepts/main;lfs=0"
 
 # Keep git-lfs-native even with lfs=0: lfs=0 skips LFS downloads, but checkout
 # still needs git-lfs filter-process because the mirror keeps filter=lfs entries.
 do_unpack[depends] += "git-lfs-native:do_populate_sysroot"
 
-SRCREV = "5faef3ff1e77f4f477ad6beaa65c691b84510c3a"
+SRCREV = "b8b3ff8564c94b971c16c0d2a93324fdb2355cb9"
 
 
 inherit cmake pkgconfig
